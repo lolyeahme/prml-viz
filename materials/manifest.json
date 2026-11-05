@@ -1,0 +1,38 @@
+[
+  {
+    "file": "pdf/淡蓝小点-PRML Page-by-page Note-v1.04.pdf",
+    "bytes": 39383372,
+    "sha256": "466d3c91bc3619d67c9676e6750da29a251a46ba47e90bf02253ac29bb93b16f",
+    "verified_identical": true
+  },
+  {
+    "file": "pdf/实变&概率统计—机器学习数学基础.pdf",
+    "bytes": 6357400,
+    "sha256": "351e4fa8dcca3b14ec36f713fcd474b086ec1362e4d5a55cf6ac998b1e069ef7",
+    "verified_identical": true
+  },
+  {
+    "file": "pdf/线性代数—机器学习数学基础.pdf",
+    "bytes": 3426433,
+    "sha256": "b1596af61696a442d57ddd783b53d552975298609c2a76cebb9109e3b733d0c0",
+    "verified_identical": true
+  },
+  {
+    "file": "pdf/DDPM原理推导及代码实现.pdf",
+    "bytes": 3168850,
+    "sha256": "b1273cda569d5b26c34bbf1b7794b6088de87a3483561e3a2e7fd44f8362dc58",
+    "verified_identical": true
+  },
+  {
+    "file": "pdf/LearningTheory.pdf",
+    "bytes": 4118147,
+    "sha256": "091fb8d6eaf05bd4f3624a899172006e8cb5212372af0e97f950009f9ed08056",
+    "verified_identical": true
+  },
+  {
+    "file": "pdf/primary_pytorch.pdf",
+    "bytes": 4466304,
+    "sha256": "aa3dff0bec49ba0d22a0f300594a615dd219e9724ea84386e4e271930c387f6a",
+    "verified_identical": true
+  }
+]

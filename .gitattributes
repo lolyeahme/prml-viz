@@ -1,0 +1,7 @@
+# Keep the extracted baseline and generated HTML identical on all platforms.
+index.html -text
+src/** -text
+vendor/** -text
+*.md text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf

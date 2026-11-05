@@ -1,0 +1,13 @@
+{
+  "name": "prml-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline Chinese PRML interactive learning prototype",
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "check": "node scripts/build.cjs --check",
+    "test": "node tests/smoke.cjs",
+    "verify": "node scripts/build.cjs --check && node tests/smoke.cjs"
+  },
+  "engines": { "node": ">=22" }
+}
