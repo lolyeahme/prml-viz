@@ -7,6 +7,7 @@
     "build": "node scripts/build.cjs",
     "check": "node scripts/build.cjs --check",
     "test": "node tests/smoke.cjs",
+    "test:browser": "node tests/browser.cjs",
     "verify": "node scripts/build.cjs --check && node tests/smoke.cjs"
   },
   "engines": { "node": ">=22" }

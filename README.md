@@ -34,7 +34,9 @@ node scripts/build.cjs --check
 node tests/smoke.cjs
 ```
 
-也可以执行 `npm run build`、`npm run verify`。构建只读取仓库内文件，不依赖原作者电脑上的 VS Code、临时目录或绝对路径。
+若本机装有 Playwright 和 Chromium（不是项目依赖），可再运行 `node tests/browser.cjs` 做真实浏览器布局与交互检查；没有 Playwright 时它会提示 SKIP 并以退出码 2 结束。
+
+也可以执行 `npm run build`、`npm run verify`、`npm run test:browser`。构建只读取仓库内文件，不依赖原作者电脑上的 VS Code、临时目录或绝对路径。
 
 **修改 `src/` 后重新构建，并把更新后的 `index.html` 一起提交。** 不直接修改生成的 `index.html`，否则下次构建会覆盖改动。
 
@@ -49,6 +51,7 @@ node tests/smoke.cjs
 | `vendor/katex/` | 从稳定版本保留的数学渲染器、内嵌字体样式与许可 |
 | `scripts/build.cjs` | 无外部依赖的离线构建与一致性检查 |
 | `tests/smoke.cjs` | 针对实际生成 HTML 的数值和交互逻辑回归检查 |
+| `tests/browser.cjs` | 在真实 Chromium 中检查多尺寸、深浅色下的布局、标签重叠、离线与键盘交互 |
 | `AGENTS.md` | 后续 AI 必须遵循的长期开发约束 |
 | `HANDOFF.md` | 当前进度、未完成事项、优先级和接手流程 |
 | `docs/` | 代码导航、数学与资料说明、验证记录、验收清单 |
@@ -59,7 +62,7 @@ node tests/smoke.cjs
 
 本次交接确认：源文件可以重建原网页；15 个步骤、60 个选项反馈分支运行通过；公式渲染错误为 0；250 组高斯参数对应的 1,000 个 SVG 主轴端点满足椭圆方程。详见 [验证说明](docs/VALIDATION.md) 与 [机器可读结果](docs/validation-result.json)。
 
-自动检查使用简化 DOM 桩，**不能证明真实浏览器中的排版、字体加载、点击命中或键盘可访问性正确**。这些检查仍是下一步工作。
+smoke 测试使用简化 DOM 桩；tests/browser.cjs 在无头 Chromium 中补充了布局、标签重叠、离线与键盘调参检查。**常用桌面浏览器中的人工观感、对比度、屏幕阅读器和持久化仍未验证。**
 
 ## 上传 GitHub 并交接
 

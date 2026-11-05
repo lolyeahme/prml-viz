@@ -1,0 +1,109 @@
+'use strict';
+// Real-browser layout and interaction checks for the generated index.html.
+// Requires Playwright with a Chromium build; it is NOT an npm dependency of the
+// project. Run: node tests/browser.cjs [--shots <dir>]
+// Set PRML_CHROMIUM to a Chromium executable when Playwright's own browser is absent.
+const path = require('node:path');
+const fs = require('node:fs');
+const assert = require('node:assert');
+
+let chromium;
+try { ({ chromium } = require('playwright')); } catch {
+  console.error('SKIP: Playwright is not installed; real-browser checks were NOT run.');
+  process.exit(2);
+}
+
+const root = path.resolve(__dirname, '..');
+const url = 'file://' + path.join(root, 'index.html');
+const shotsIndex = process.argv.indexOf('--shots');
+const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : null;
+if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
+
+const viewports = [[1440, 900], [1024, 768], [390, 844]];
+const modules = ['gaussian', 'bayes', 'regression'];
+
+// Runs inside the page: collect layout problems for the current step.
+function inspect() {
+  const problems = [];
+  const doc = document.documentElement;
+  if (doc.scrollWidth > doc.clientWidth + 1) problems.push(`page scrolls horizontally (${doc.scrollWidth} > ${doc.clientWidth})`);
+  const errors = document.querySelectorAll('.katex-error, .math-error').length;
+  if (errors) problems.push(`${errors} math render errors`);
+  const svg = document.getElementById('chart').getBoundingClientRect();
+  const labels = [...document.querySelectorAll('#chart text, #chart foreignObject .katex-html')]
+    .map(e => ({ e, r: e.getBoundingClientRect(), t: (e.textContent || '').trim().slice(0, 24) }))
+    .filter(x => x.r.width > 0 && x.r.height > 0);
+  for (const { r, t } of labels) {
+    if (r.left < svg.left - 1 || r.right > svg.right + 1 || r.top < svg.top - 1 || r.bottom > svg.bottom + 1) problems.push(`label outside chart: ${t}`);
+  }
+  for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+    const a = labels[i].r, b = labels[j].r;
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) problems.push(`labels overlap: ${labels[i].t} | ${labels[j].t}`);
+  }
+  for (const fo of document.querySelectorAll('#chart foreignObject')) {
+    const k = fo.querySelector('.katex-html');
+    if (!k) continue;
+    const a = fo.getBoundingClientRect(), b = k.getBoundingClientRect();
+    if (b.left < a.left - 1 || b.right > a.right + 1 || b.top < a.top - 1 || b.bottom > a.bottom + 1) problems.push(`math label clipped: ${k.textContent.slice(0, 24)}`);
+  }
+  if (/NaN|Infinity/.test(document.getElementById('chart').innerHTML)) problems.push('NaN/Infinity in chart');
+  return problems;
+}
+
+(async () => {
+  const launch = process.env.PRML_CHROMIUM ? { executablePath: process.env.PRML_CHROMIUM } : {};
+  const browser = await chromium.launch(launch);
+  const failures = [];
+  let pages = 0, stepChecks = 0, networkRequests = 0;
+  for (const [width, height] of viewports) for (const scheme of ['light', 'dark']) {
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme });
+    pages++;
+    const consoleErrors = [];
+    page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    page.on('pageerror', e => consoleErrors.push(String(e)));
+    // The page must work offline: block and count every non-file request.
+    await page.route(u => !u.href.startsWith('file:'), r => { networkRequests++; r.abort(); });
+    await page.goto(url);
+    if (scheme === 'dark') await page.click('#theme');
+    assert.strictEqual(await page.evaluate(() => document.documentElement.classList.contains('dark')), scheme === 'dark');
+    for (const module of modules) for (let step = 0; step < 5; step++) {
+      await page.evaluate(([m, s]) => { PRML.selectStep(m, s); PRML.setupExperiment(); }, [module, step]);
+      const where = `${width}x${height} ${scheme} ${module} step ${step + 1}`;
+      for (const p of await page.evaluate(inspect)) failures.push(`${where}: ${p}`);
+      stepChecks++;
+      if (shotsDir && scheme === 'light' && width !== 1024) await page.screenshot({ path: path.join(shotsDir, `${module}-${step + 1}-${width}.png`), fullPage: true });
+    }
+    if (consoleErrors.length) failures.push(`${width}x${height} ${scheme}: console errors ${consoleErrors.join(' | ')}`);
+    await page.close();
+  }
+
+  // Interaction checks at desktop size.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(url);
+  // Multi-digit observation index must render as one subscript (m_{12}, not m_1 2).
+  await page.evaluate(() => { PRML.selectStep('bayes', 4); PRML.setupExperiment(); });
+  const readoutMath = await page.$eval('#readouts', e => [...e.querySelectorAll('annotation')].map(a => a.textContent));
+  assert(readoutMath.some(t => t.includes('m_{12}')), 'posterior mean readout uses m_{12}: ' + readoutMath.join(' ; '));
+  assert(readoutMath.some(t => t.includes('v_{12}')), 'posterior std readout uses v_{12}: ' + readoutMath.join(' ; '));
+  // Choosing an answer, then moving a slider with the keyboard, keeps step and answer.
+  await page.evaluate(() => PRML.selectStep('gaussian', 2));
+  await page.click('#quiz-tab');
+  await page.locator('input[name="quiz-answer"]').nth(1).check();
+  const before = await page.evaluate(() => ({ step: PRML.state.module + PRML.state.step, rho: PRML.state.params.gaussian.rho }));
+  await page.locator('#basic-controls input[type=range]').last().focus();
+  await page.keyboard.press('ArrowLeft');
+  const after = await page.evaluate(() => ({ step: PRML.state.module + PRML.state.step, rho: PRML.state.params.gaussian.rho, checked: document.querySelector('input[name="quiz-answer"]:checked')?.value }));
+  assert.strictEqual(after.step, before.step, 'keyboard slider change must not navigate');
+  assert.notStrictEqual(after.rho, before.rho, 'keyboard slider change must update the parameter');
+  assert.strictEqual(after.checked, '1', 'keyboard slider change must keep the selected answer');
+  // Tab key reaches the theme toggle from the top of the page.
+  await page.goto(url);
+  let reached = false;
+  for (let i = 0; i < 6 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement?.id === 'theme'); }
+  assert(reached, 'theme toggle reachable with Tab');
+  await browser.close();
+
+  if (networkRequests) failures.push(`${networkRequests} network requests attempted`);
+  if (failures.length) { console.error(failures.join('\n')); console.error(`FAIL: ${failures.length} problems`); process.exit(1); }
+  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
+})().catch(e => { console.error(e); process.exit(1); });
