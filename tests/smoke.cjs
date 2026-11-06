@@ -46,5 +46,12 @@ const p={mx:1,my:-.5,sx:1.3,sy:.75,rho:.65,n:100000};const pts=app.gaussSamples(
 assert(Math.abs(1-Math.exp(-app.GAUSS95/2)-.95)<1e-15);assert(Math.abs(1-Math.exp(-.5)-.3934693402873666)<1e-15);
 const weight=.2**2/(.2**2+.05**2),fused=.4+weight*(.1-.4);assert(Math.abs(fused-.1176470588235294)<1e-12);
 const coverage=1-Math.exp(-(.05**2)/(2*.02**2));assert(coverage>.95);assert(Math.sqrt(app.GAUSS95)*.02<.05);
+// Content audit: numeric quiz answers and lesson claims, computed from the app's own functions.
+const quizGeo=app.gaussianGeometry(app.quizBank.gaussian[3].setup);assert(Math.abs(quizGeo.axes[0].lambda-4)<1e-12&&Math.abs(quizGeo.axes[1].lambda-1)<1e-12);assert(Math.abs(quizGeo.axes[0].std/quizGeo.axes[1].std-2)<1e-12);assert.strictEqual(app.quizBank.gaussian[3].correct,3);
+const bq=app.bayesHistory(app.quizBank.bayes[1].setup,42);assert(Math.abs(bq[1].k-.5)<1e-12);assert.strictEqual(app.quizBank.bayes[1].correct,1);
+const bq2=app.bayesHistory(app.quizBank.bayes[2].setup,42);assert(Math.abs(bq2[2].v-1/3)<1e-12);assert(Math.abs(Math.sqrt(bq2[2].v)-.577)<5e-4);assert.strictEqual(app.quizBank.bayes[2].correct,3);
+assert(Math.abs(Math.sqrt(app.bayesHistory({m0:0,s0:1,sn:1},42)[5].v)-.408)<5e-4);
+for(let seed=0;seed<5;seed++){const a=app.bayesHistory({m0:-.8,s0:1.2,sn:.7},seed),b=app.bayesHistory({m0:-.8,s0:1.2,sn:.7},seed+1000);for(let n=1;n<=12;n++){assert(a[n].v<a[n-1].v);assert(Math.abs(a[n].v-b[n].v)<1e-15)}}
+for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed);let prevMse=-Infinity,prevNorm=Infinity;for(let L=-8;L<=2;L+=.25){const w=app.fit(d.train,9,L<=-8?0:10**L),e=app.mse(d.train,w),r=Math.hypot(...w.slice(1));assert(e>=prevMse-1e-9,'Ridge training error must not decrease as lambda grows');assert(r<=prevNorm*(1+1e-7)+1e-9,'Penalized norm must not increase as lambda grows');prevMse=e;prevNorm=r}}
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:15,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
