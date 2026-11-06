@@ -18,7 +18,8 @@ src/app.js 是现有稳定脚本的原样提取。此次未重构业务逻辑，
 | assemblyConnections、assemblyHTML | 机器人场景和扩展联想 |
 | tex、rich、mathErrors | KaTeX 渲染、富文本数学转换、渲染错误收集 |
 | defaults、state、controlSpecs、presetBank | 默认值、页面状态、参数控件、预设 |
-| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot | 坐标变换、图内公式及三个模块绘图 |
+| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot | 坐标变换、图内公式及四个模块绘图 |
+| classTheory、classData、logisticFit、crossEntropy、normCdf | 二分类模块：理论后验与判定边界、合成数据、带 L2 的牛顿法拟合、稳定的交叉熵、正态分布函数 |
 | selectStep、setupExperiment、updateExperiment | 教学步骤切换、题目实验条件、参数变化后的更新 |
 | showRecords | 按需打开贝叶斯更新记录或回归比较 |
 | globalThis.PRML | 供离线检查访问的计算函数与状态 |
@@ -64,6 +65,20 @@ $$
 $$
 
 fit 使用增广系统和带重正交化的 Modified Gram-Schmidt QR，不显式求逆。不要在文档中把 lambda 的定义默认为基于均方误差的同一数值；两种目标的缩放约定不同。
+
+## 二分类与 logistic 回归
+
+一维读数 x（单位 N），两类同方差高斯：x | C1 ~ N(mu1, sigma^2)，x | C2 ~ N(0, sigma^2)，P(C1) = pi1。理论后验为
+
+$$
+p(C_1\mid x)=\sigma(wx+w_0),\qquad w=\frac{\mu_1-\mu_2}{\sigma^2},\qquad w_0=-\frac{\mu_1^2-\mu_2^2}{2\sigma^2}+\ln\frac{\pi_1}{\pi_2}.
+$$
+
+阈值 tau 对应判定边界 x* = (logit(tau) - w0)/w；漏判率 pi1 Phi((x*-mu1)/sigma)，误报率 pi2 (1 - Phi((x*-mu2)/sigma))，均为联合概率。期望代价最小的阈值 tau* = L_FP/(L_FP + L_FN)。
+
+数据按先验比例分配两类（n1 = round(N pi1)，至少各 1 个），再在类内抽样；抖动只用于绘图。logisticFit 用牛顿法最小化总和形式的交叉熵加 (lambda/2) w^2（不惩罚 w0），2×2 方程用克拉默法则求解，目标上升时步长减半。lambda = 0 且样本完全可分时返回 finite: false，界面不显示估计曲线。交叉熵用 softplus 计算，不截断概率，因此极端 logit 下仍有限且准确。
+
+正则化滑块 loglambda ≤ -6 表示 lambda = 0；它只用于第 4、5 步的拟合。
 
 ## 随机性与状态
 

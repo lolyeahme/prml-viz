@@ -14,13 +14,14 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-for(const module of ['gaussian','bayes','regression'])for(let step=0;step<5;step++){
+const modules=Object.keys(app.topics);assert.deepStrictEqual(modules,['gaussian','bayes','regression','classification']);
+for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
  const previousId=app.state.module+'-'+app.state.step;const param=app.controlSpecs[module][0][0];events.input({target:{dataset:{param},value:String(app.state.params[module][param])}});assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert.strictEqual(app.state.answers[q.id].selected,3);
  app.setupExperiment();assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert(!/NaN|Infinity/.test($('chart').innerHTML));
  for(const [w,h] of [[340,300],[760,420],[1050,550]]){$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();assert(g.B+59<=g.H);assert(g.L>40&&g.R<g.W);assert(!/NaN|Infinity/.test($('chart').innerHTML));if(module==='gaussian')assert(Math.abs((g.R-g.L)/(g.xmax-g.xmin)-(g.B-g.U)/(g.ymax-g.ymin))<1e-9)}
- if(module!=='gaussian'){app.showRecords();assert($('data-content').innerHTML.includes('<table>'));assert($('data-dialog').open);$('data-dialog').close()}
+ if(module==='bayes'||module==='regression'){app.showRecords();assert($('data-content').innerHTML.includes('<table>'));assert($('data-dialog').open);$('data-dialog').close()}
  click('math-tab');assert.strictEqual(app.state.view,'math');assert($('plot-view').hidden);click('chart-tab');assert(!$('plot-view').hidden);click('quiz-tab');assert(!$('quiz-pane').hidden);click('learn-tab');assert(!$('learn-pane').hidden);
 }
 // Real math renderer must accept every static formula and every dynamic label.
@@ -53,5 +54,37 @@ const bq2=app.bayesHistory(app.quizBank.bayes[2].setup,42);assert(Math.abs(bq2[2
 assert(Math.abs(Math.sqrt(app.bayesHistory({m0:0,s0:1,sn:1},42)[5].v)-.408)<5e-4);
 for(let seed=0;seed<5;seed++){const a=app.bayesHistory({m0:-.8,s0:1.2,sn:.7},seed),b=app.bayesHistory({m0:-.8,s0:1.2,sn:.7},seed+1000);for(let n=1;n<=12;n++){assert(a[n].v<a[n-1].v);assert(Math.abs(a[n].v-b[n].v)<1e-15)}}
 for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed);let prevMse=-Infinity,prevNorm=Infinity;for(let L=-8;L<=2;L+=.25){const w=app.fit(d.train,9,L<=-8?0:10**L),e=app.mse(d.train,w),r=Math.hypot(...w.slice(1));assert(e>=prevMse-1e-9,'Ridge training error must not decrease as lambda grows');assert(r<=prevNorm*(1+1e-7)+1e-9,'Penalized norm must not increase as lambda grows');prevMse=e;prevNorm=r}}
+// Classification module: theory, decision rule, fitting, and the numeric claims in lessons and quiz.
+{
+ const simpson=(f,a,b,n=4000)=>{const h=(b-a)/n;let s=f(a)+f(b);for(let i=1;i<n;i++)s+=(i%2?4:2)*f(a+i*h);return s*h/3};
+ for(const z of [-4,-2.5,-1.6667,-.3,0,.7,1.96,3.2])assert(Math.abs(app.normCdf(z)-(.5+Math.sign(z)*simpson(t=>Math.exp(-t*t/2)/Math.sqrt(2*Math.PI),0,Math.abs(z))))<2e-7,'normCdf '+z);
+ for(const gap of [.4,1,2,5])for(const sigma of [.3,.6,2])for(const prior of [.1,.5,.9])for(const threshold of [.05,.2,.5,.95]){
+  const p={gap,sigma,prior,threshold},th=app.classTheory(p),v=sigma*sigma;
+  for(const x of [-3,-.5,0,.7,gap/2,gap,gap+2]){const num=prior*Math.exp(-.5*(x-gap)**2/v),den=num+(1-prior)*Math.exp(-.5*x*x/v);if(den>1e-300)assert(Math.abs(num/den-app.sigmoid(th.w*x+th.w0))<1e-12,'posterior = sigmoid(wx+w0)')}
+  assert(Math.abs(app.sigmoid(th.w*th.xstar+th.w0)-threshold)<1e-12,'x* solves posterior = tau');
+  const lo=Math.min(th.xstar,0)-12*sigma,hi=Math.max(th.xstar,gap)+12*sigma,pd=(x,m)=>Math.exp(-.5*(x-m)**2/v)/Math.sqrt(2*Math.PI*v);
+  assert(Math.abs(th.miss-prior*simpson(x=>pd(x,gap),lo,th.xstar))<2e-7,'miss rate');assert(Math.abs(th.falseAlarm-(1-prior)*simpson(x=>pd(x,0),th.xstar,hi))<2e-7,'false-alarm rate');
+ }
+ // Lesson and quiz numbers.
+ const base=app.classTheory({gap:2,sigma:.6,prior:.5,threshold:.5});assert(Math.abs(base.w-5.5556)<1e-4&&Math.abs(base.w0+5.5556)<1e-4&&Math.abs(base.xstar-1)<1e-12);
+ assert(Math.abs(app.sigmoid(base.w*1.3+base.w0)-.841)<5e-4);assert(Math.abs(base.w*1.3+base.w0-1.667)<5e-4);
+ const t02=app.classTheory({gap:2,sigma:.6,prior:.5,threshold:.2});assert(Math.abs(t02.xstar-.75)<1e-3);assert(t02.miss<base.miss&&t02.falseAlarm>base.falseAlarm);
+ const p08=app.classTheory({gap:2,sigma:.6,prior:.8,threshold:.5});assert(Math.abs(p08.w-base.w)<1e-12&&Math.abs(p08.w0-base.w0-Math.log(4))<1e-12&&p08.xstar<base.xstar);
+ assert.strictEqual(app.quizBank.classification[1].correct,0);assert.strictEqual(app.quizBank.classification[2].correct,2);assert(Math.abs(1/(1+4)-.2)<1e-15);
+ assert(Math.abs(-Math.log(.9)-.105)<5e-4&&Math.abs(-Math.log(.1)-2.303)<5e-4);assert(Math.abs(app.classTheory({gap:3,sigma:.5,prior:.5,threshold:.5}).w-12)<1e-12);
+ // Cross-entropy is computed without clipping and stays finite for extreme logits.
+ const ext=[{x:1,t:1},{x:-1,t:0}];assert(Math.abs(app.crossEntropy(ext,1000,0))<1e-12);assert(Math.abs(app.crossEntropy(ext,-1000,0)-1000)<1e-9);
+ // Fit: zero gradient at the optimum; agrees with a finite-difference check; approaches theory with many samples.
+ for(const seed of [1,2,3]){const p={...app.defaults.classification,n:200},d=app.classData(p,seed),fit=app.logisticFit(d,0);assert(fit.finite&&!fit.separable);
+  let g0=0,g1=0;for(const q of d){const e=app.sigmoid(fit.w*q.x+fit.w0)-q.t;g0+=e;g1+=e*q.x}assert(Math.abs(g0)<1e-7&&Math.abs(g1)<1e-7,'gradient zero at optimum');
+  const E=(w0,w)=>app.crossEntropy(d,w,w0)*d.length,h=1e-5;assert(Math.abs((E(fit.w0,fit.w+h)-E(fit.w0,fit.w-h))/(2*h))<1e-4);
+  for(const [dw0,dw] of [[.05,0],[0,.05],[-.05,.05]])assert(E(fit.w0+dw0,fit.w+dw)>E(fit.w0,fit.w),'local minimum')}
+ {const p={...app.defaults.classification,n:20000},d=app.classData(p,7),fit=app.logisticFit(d,0),th=app.classTheory(p);assert(Math.abs(fit.w/th.w-1)<.06&&Math.abs(fit.w0-th.w0)<.4,'large-sample fit near theory')}
+ // Separable data (quiz 5 / lesson 5 setup at seed 42): no finite MLE; the estimate grows as lambda shrinks.
+ const sp={...app.defaults.classification,...app.quizBank.classification[4].setup},sd=app.classData(sp,42);assert(app.classSeparable(sd),'lesson 5 setup must be separable');
+ const nofit=app.logisticFit(sd,0);assert(!nofit.finite);let prevW=0,prevCE=Infinity;for(const L of [10,1,.1,.01,.001,1e-4]){const f=app.logisticFit(sd,L);assert(f.finite&&f.w>prevW,'w grows as lambda shrinks');const ce=app.crossEntropy(sd,f.w,f.w0);assert(ce<prevCE);prevW=f.w;prevCE=ce}
+ for(const seed of [3,4]){const d=app.classData({...app.defaults.classification,n:60},seed);let prev=Infinity;for(const L of [1e-3,.01,.1,1,10]){const f=app.logisticFit(d,L);assert(Math.abs(f.w)<=prev+1e-9,'|w| non-increasing in lambda');prev=Math.abs(f.w)}}
+ assert.strictEqual(app.classLambda({loglambda:-6}),0);assert.strictEqual(app.classLambda({loglambda:-1}),.1);
+}
 assert.strictEqual(app.mathErrors.length,0);
-console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:15,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
+console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));

@@ -4,7 +4,7 @@ models.js 保存九类候选主题的数值函数草稿。**它未集成、缺�
 
 | 主题 | 主要函数 |
 | --- | --- |
-| 二分类 | sigmoid、classData、classStats |
+| 二分类（已由正式模块取代，见下） | sigmoid、classData、classStats |
 | 梯度下降 | descent |
 | 单隐层网络 | initNet、netForward、netGradient、trainNet |
 | RBF 核回归 | choleskySolve、rbf、kernelModel |
@@ -19,3 +19,5 @@ models.js 保存九类候选主题的数值函数草稿。**它未集成、缺�
 接手时先做独立数学与数值审查，尤其是数值稳定性、边界参数、EM 方差下限、扩散条件均值计算，以及简化模型与真实算法之间的差别。优先采用独立参考公式、有限差分梯度或可解析特例作为检查依据。
 
 初步审查发现、但本交接包尚未修复的具体问题：diffusionModel 在极端观测下可能因密度同时下溢而产生 NaN；classStats 对概率做截断会低估极端误分类的对数损失；sequenceModel 的数据生成转移概率固定为 0.9、初始状态固定为 0，推断使用可调持续概率和 0.5 的初始先验，需要明确区分真实生成机制与推断假设。它们进一步说明本文件应作为待审查草稿保留。
+
+2026-11-06：二分类已作为正式模块加入 src/app.js，按 PRML 第 1.5、4.2、4.3.2 节重新建模（同方差高斯两类、理论后验、阈值与代价、交叉熵牛顿法拟合、线性可分），没有沿用这里的 classData 与 classStats；后者的概率截断问题因此不再影响页面。

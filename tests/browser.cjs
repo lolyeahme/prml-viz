@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -47,6 +47,7 @@ function inspect() {
     if (b.left < a.left - 1 || b.right > a.right + 1 || b.top < a.top - 1 || b.bottom > a.bottom + 1) problems.push(`math label clipped: ${k.textContent.slice(0, 24)}`);
   }
   if (/NaN|Infinity/.test(document.getElementById('chart').innerHTML)) problems.push('NaN/Infinity in chart');
+  for (const m of document.querySelectorAll('.learning-scroll .math-block')) if (m.offsetParent && m.scrollWidth > m.clientWidth + 1) problems.push(`lesson formula needs horizontal scroll: ${m.textContent.slice(0, 24)}`);
   return problems;
 }
 
