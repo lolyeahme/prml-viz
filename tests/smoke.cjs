@@ -86,6 +86,13 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  for(const seed of [3,4]){const d=app.classData({...app.defaults.classification,n:60},seed);let prev=Infinity;for(const L of [1e-3,.01,.1,1,10]){const f=app.logisticFit(d,L);assert(Math.abs(f.w)<=prev+1e-9,'|w| non-increasing in lambda');prev=Math.abs(f.w)}}
  assert.strictEqual(app.classLambda({loglambda:-6}),0);assert.strictEqual(app.classLambda({loglambda:-1}),.1);
 }
+// Gradient descent chart: every contour ellipse lies completely inside the plot area (user feedback 2026-11-08).
+{let ellipses=0;for(const step of [0,1,2,3,4])for(const xbar of [0,.5,1,2,3])for(const [w,h] of [[340,300],[760,420],[1050,550],[1300,420]]){
+ app.selectStep('descent',step);Object.assign(app.state.params.descent,{xbar});$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();
+ for(const m of $('chart').innerHTML.matchAll(/<ellipse class="(?:error|current)-contour"[^>]*>/g)){const a=k=>+m[0].match(new RegExp(' '+k+'="([^"]+)"'))[1],rot=+m[0].match(/rotate\(([^ ]+) /)[1]*Math.PI/180,rx=a('rx'),ry=a('ry'),hw=Math.hypot(rx*Math.cos(rot),ry*Math.sin(rot)),hh=Math.hypot(rx*Math.sin(rot),ry*Math.cos(rot));
+  assert(a('cx')-hw>=g.L-.5&&a('cx')+hw<=g.R+.5&&a('cy')-hh>=g.U-.5&&a('cy')+hh<=g.B+.5,`descent step ${step+1} xbar ${xbar} ${w}x${h}: contour clipped`);ellipses++}
+ assert($('chart').innerHTML.includes('error-contour'))}
+ assert(ellipses>=500)}
 // Gradient descent module: exact quadratic structure, closed-form iterates, step-size limits and lesson numbers.
 {
  const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
