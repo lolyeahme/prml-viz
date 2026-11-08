@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -92,6 +92,9 @@ function inspect() {
   // Gaussian mixture EM: the Chromium engine must reproduce the Node lesson numbers (engine-independent exp, rounded data).
   const gmmNums = await page.evaluate(() => { const b = PRML.defaults.gmm, r = PRML.gmmRun(b, 42), f = r.models[50]; return { ll: [1, 5, 10, 35, 50].map(k => r.ll[k].toFixed(2)).join(), m: [...f.pi, ...f.mu, ...f.s].map(v => v.toFixed(3)).join(), sym: PRML.gmmRun({ ...b, init: 0 }, 42).ll[50].toFixed(2), best: PRML.gmmBest(b, 42).toFixed(2), cross: PRML.gmmCrossing(r.data, PRML.gmmBest(b, 42)).toFixed(2) }; });
   assert.deepStrictEqual(gmmNums, { ll: '-442.71,-438.70,-420.06,-416.61,-416.60', m: '0.568,0.432,10.086,13.845,0.919,1.551', sym: '-444.45', best: '-416.60', cross: '-13.03' }, 'GMM numbers in Chromium');
+  // Gaussian process: Chromium must reproduce the Node lesson numbers (engine-independent kernel, rounded data).
+  const gpNums = await page.evaluate(() => { const b = PRML.defaults.gp, r = PRML.gpFit(b, 42), rows = PRML.gpEvidenceCurve(b, 42), best = rows.reduce((m, q) => q.evidence > m.evidence ? q : m), q = r.predict(1.15), s = PRML.gpPrior(0.1, 42, 1)[0]; return { fit: [r.train, r.valid, r.evidence].map(v => v.toFixed(4)).join(), best: [best.lg, best.evidence, best.valid].map(v => v.toFixed(3)).join(), pred: [q.m, Math.sqrt(q.vt)].map(v => v.toFixed(4)).join(), prior: s[40].toFixed(6) }; });
+  assert.deepStrictEqual(gpNums, { fit: '0.0096,0.1121,-9.2941', best: '-0.600,-6.438,0.072', pred: '0.0092,0.9933', prior: '0.761977' }, 'GP numbers in Chromium');
   // Equal-scale Gaussian chart: both axes share one tick spacing, and the y axis shows a usable scale.
   for (const [vw, step] of [[1440, 0], [1440, 3], [390, 0], [390, 3]]) {
     await page.setViewportSize({ width: vw, height: vw > 500 ? 900 : 844 });
