@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,kalman');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,kalman');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -246,6 +246,32 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const rows=app.gpEvidenceCurve(base,42),best=rows.reduce((m,q)=>q.evidence>m.evidence?q:m),bestV=rows.reduce((m,q)=>q.valid<m.valid?q:m);near(best.lg,-.6,1e-9,'best l');near(best.evidence,-6.44,5e-3,'best evidence');near(best.valid,.072,5e-4,'best valid');near(bestV.lg,-.55,1e-9,'valid min l');near(bestV.valid,.071,5e-4,'valid min');near(10**bestV.lg,.28,5e-3,'0.28');
  const r05=app.gpEvidenceCurve({...base,logsn:Math.log10(.05)},42),b05=r05.reduce((m,q)=>q.evidence>m.evidence?q:m);near(10**b05.lg,.089,5e-4,'sigma .05 best l');near(b05.evidence,-9.54,5e-3,'sigma .05 best evidence');
  assert.strictEqual(app.quizBank.gp.map(q=>q.correct).join(),'0,1,3,2,0');assert.strictEqual(app.quizBank.gp[3].setup.x0,1.15);
+}
+// ---- Support vector machine module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const base=app.defaults.svm;
+ // Optimality certificate: box and equality constraints, KKT conditions and zero duality gap (independent of how the dual was solved).
+ const kkt=(s,pts,kern,msg)=>{const C=s.C,eps=1e-6*Math.max(1,C);let eq=0;pts.forEach((q,n)=>{assert(s.a[n]>=-1e-12&&s.a[n]<=C*(1+1e-12),msg+' box');eq+=s.a[n]*q.t});near(eq,0,1e-9*Math.max(1,C),msg+' sum a t');
+  pts.forEach((q,n)=>{const z=q.t*s.f(q);if(s.a[n]<=eps)assert(z>=1-1e-5,msg+' a=0 needs z>=1: '+z);else if(s.a[n]>=C-eps)assert(z<=1+1e-5,msg+' a=C needs z<=1: '+z);else near(z,1,1e-5,msg+' free on margin')});
+  let ww=0;pts.forEach((q,n)=>pts.forEach((r,m)=>{ww+=s.a[n]*s.a[m]*q.t*r.t*kern(q,r)}));const primal=.5*ww+C*pts.reduce((v,q)=>v+Math.max(0,1-q.t*s.f(q)),0);near(primal,s.dual,1e-6*Math.max(1,primal)+1e-10*C*pts.length,msg+' duality gap')};
+ for(const sep of [2.2,2.8,3.5,4.2,5])for(const seed of [42,139]){const h=app.svmHard({...base,sep},seed);kkt(h,h.pts,app.svmLinK,'hard '+sep);if(seed===42)assert(Math.min(...h.z)>=1-1e-6,'separable over slider range '+sep);
+  let best=-1;for(let th=0;th<180;th+=.02)best=Math.max(best,app.svmDirMargin(h.pts,th).margin);assert(best<=h.margin+1e-9&&best>h.margin-1e-4,'max direction margin '+best+' vs '+h.margin);near(Array.from(h.a).reduce((a,b)=>a+b,0),h.nw*h.nw,1e-6,'sum a = |w|^2')}
+ for(const logC of [-2,-1,0,1,2])for(const spread of [.4,.8,1.4]){const s=app.svmSoft({...base,logC,spread},42);kkt(s,s.pts,app.svmLinK,'soft '+logC);near(s.primal,s.dual,1e-6*Math.max(1,s.primal),'linear primal')}
+ for(const logell of [-1,-.3,.5])for(const logC of [-2,0,2]){const k=app.svmKernel({...base,logell,logC},42);kkt(k,k.pts,app.svmRbfK(10**logell),'rbf '+logell+' '+logC)}
+ // Removing a non-support vector leaves the solution unchanged.
+ {const h=app.svmHard(base,42),i=h.pts.findIndex((_,n)=>!h.sv[n]),g=app.svmLinear(h.pts.filter((_,n)=>n!==i),app.SVM_HARD_C);near(g.w[0],h.w[0],1e-7,'w0');near(g.w[1],h.w[1],1e-7,'w1');near(g.b,h.b,1e-7,'b')}
+ // Contour segments cross the zero level of the decision function.
+ {const k=app.svmKernel(base,42),c=app.svmContour(k.f,0,40,32);assert(c.segs.length>20,'contour');for(const sg of c.segs.slice(0,30))for(const q of sg)assert(Math.abs(k.f({x:q[0],y:q[1]}))<.15,'contour level')}
+ // Lesson numbers.
+ const h=app.svmHard(base,42),f3=v=>v.toFixed(3);
+ assert.strictEqual([0,60,90].map(th=>f3(app.svmDirMargin(h.pts,th).margin)).join(),'0.756,0.605,0.170');assert.strictEqual(f3(h.margin),'0.912');near((Math.atan2(h.w[1],h.w[0])*180/Math.PI),22.06,.01,'best angle');
+ assert.strictEqual(h.pts.length,28);assert.strictEqual(h.pts.map((q,n)=>h.sv[n]?q.t+':'+f3(h.a[n]):'').filter(Boolean).join(),'1:0.260,1:0.342,-1:0.602');assert.strictEqual([h.nw,h.nw*h.nw].map(f3).join(),'1.097,1.203');
+ const soft=c=>{const s=app.svmSoft({...base,logC:Math.log10(c)},42);return[f3(s.margin),s.sv.filter(Boolean).length,Array.from(s.a).filter(v=>v>s.C*(1-1e-8)).length,s.z.filter(v=>v>=0&&v<1-1e-6).length,s.z.filter(v=>v<0).length,s.xi.reduce((a,b)=>a+b,0).toFixed(2),s.z.filter(v=>v>=1-1e-6).length,f3(s.xi.reduce((a,b)=>a+b,0)/50)].join()};
+ assert.strictEqual(soft(1),'0.479,12,9,7,2,6.04,41,0.121');assert.strictEqual(soft(.1).split(',').slice(0,2).join(),'0.989,22');assert.strictEqual(soft(10).split(',').slice(0,2).join(),'0.233,7');assert.strictEqual(soft(100).split(',').slice(0,2).join(),'0.151,6');
+ assert.strictEqual([-1,0,1,2].map(z=>Math.max(0,1-z)+'/'+f3(Math.log1p(Math.exp(-z))/Math.LN2)).join(),'2/1.895,1/1.000,0/0.452,0/0.183');
+ const k5=app.svmKernel(base,42),k1=app.svmKernel({...base,logell:-1},42);assert.strictEqual([k5.sv.filter(Boolean).length,(100*k5.train).toFixed(1),(100*k5.valid).toFixed(1),k1.sv.filter(Boolean).length,(100*k1.train).toFixed(1),(100*k1.valid).toFixed(1)].join(),'31,93.3,94.5,59,100.0,86.5');
+ assert.strictEqual(app.quizBank.svm.map(q=>q.correct).join(),'1,2,3,0,1');
 }
 // ---- Kalman filter module.
 {
