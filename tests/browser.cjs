@@ -55,7 +55,7 @@ function inspect() {
   const launch = process.env.PRML_CHROMIUM ? { executablePath: process.env.PRML_CHROMIUM } : {};
   const browser = await chromium.launch(launch);
   const failures = [];
-  let pages = 0, stepChecks = 0, networkRequests = 0;
+  let pages = 0, stepChecks = 0, derivationChecks = 0, networkRequests = 0;
   for (const [width, height] of viewports) for (const scheme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme });
     pages++;
@@ -73,6 +73,12 @@ function inspect() {
       for (const p of await page.evaluate(inspect)) failures.push(`${where}: ${p}`);
       stepChecks++;
       if (shotsDir && scheme === 'light' && width !== 1024) await page.screenshot({ path: path.join(shotsDir, `${module}-${step + 1}-${width}.png`), fullPage: true });
+    }
+    // Derivation panel: every formula fits its column (long formulas wrap after relations and operators instead of scrolling).
+    for (const module of modules) {
+      const wide = await page.evaluate(m => { PRML.selectStep(m, 0); document.getElementById('math-tab').click(); const out = [...document.querySelectorAll('#math-view .math-block')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.slice(0, 24)); document.getElementById('chart-tab').click(); return out; }, module);
+      for (const t of wide) failures.push(`${width}x${height} ${scheme} ${module}: derivation formula needs horizontal scroll: ${t}`);
+      derivationChecks++;
     }
     if (consoleErrors.length) failures.push(`${width}x${height} ${scheme}: console errors ${consoleErrors.join(' | ')}`);
     await page.close();
@@ -148,5 +154,5 @@ function inspect() {
 
   if (networkRequests) failures.push(`${networkRequests} network requests attempted`);
   if (failures.length) { console.error(failures.join('\n')); console.error(`FAIL: ${failures.length} problems`); process.exit(1); }
-  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
+  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, derivationChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
 })().catch(e => { console.error(e); process.exit(1); });
