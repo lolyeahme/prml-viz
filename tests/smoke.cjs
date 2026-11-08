@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -217,6 +217,35 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  // EM stays finite with the sigma floor across the parameter ranges.
  for(const d of [0,1.5,6])for(const pi1 of [.1,.9])for(const s2 of [.5,3])for(const n of [20,400])for(const init of [0,1,2]){const r=app.gmmRun({...base,d,pi1,s2,n,init},42);r.models.forEach(m=>{assert(m.s.every(v=>v>=app.GMM_SMIN&&isFinite(v))&&m.mu.every(isFinite)&&m.pi.every(isFinite),'finite EM')});for(let k=1;k<=50;k++)assert(r.ll[k]>=r.ll[k-1]-1e-7*Math.abs(r.ll[k]),'monotone sweep '+[d,pi1,s2,n,init])}
  assert.strictEqual(app.quizBank.gmm.map(q=>q.correct).join(),'2,0,1,3,0');assert.strictEqual(app.quizBank.gmm.map(q=>JSON.stringify(q.setup)).join('|'),'{"iter":0}|{"x0":12}|{"iter":0}|{"iter":50}|{"logsig":0}');
+}
+// Kernel methods and Gaussian processes: Cholesky solve against Gauss-Jordan, 6.66/6.67 by explicit conditioning, evidence and its gradient (6.70), prior covariance, lesson numbers.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const inv=A=>{const n=A.length,M=A.map((r,i)=>[...r,...Array.from({length:n},(_,j)=>i===j?1:0)]);for(let c=0;c<n;c++){let piv=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;[M[c],M[piv]]=[M[piv],M[c]];const d=M[c][c];for(let j=0;j<2*n;j++)M[c][j]/=d;for(let r=0;r<n;r++)if(r!==c){const q=M[r][c];for(let j=0;j<2*n;j++)M[r][j]-=q*M[c][j]}}return M.map(r=>r.slice(n))};
+ const logdet=A=>{const n=A.length,M=A.map(r=>[...r]);let s=0;for(let c=0;c<n;c++){for(let r=c+1;r<n;r++){const q=M[r][c]/M[c][c];for(let j=c;j<n;j++)M[r][j]-=q*M[c][j]}s+=Math.log(M[c][c])}return s};
+ for(let i=0;i<=2000;i++){const d=i*.0007,e=Math.exp(-.5*(d/.1)**2);assert(Math.abs(app.gpK(0,d,.1)-e)<=4.5e-16*e+1e-300,'gpK '+d)}
+ const base=app.defaults.gp;
+ for(const logell of [-2,-1,-.5,0])for(const logsn of [-2,-.6,0])for(const n of [4,12,30])for(const noise of [0,.5]){
+  const p={...base,logell,logsn,n,noise},run=app.gpFit(p,42),tr=run.data.train,l=10**logell,s2=(10**logsn)**2,C=tr.map((a,i)=>tr.map((b,j)=>Math.exp(-.5*((a.x-b.x)/l)**2)+(i===j?s2:0))),Ci=inv(C),t=tr.map(q=>q.y);
+  const a=Ci.map(r=>r.reduce((s,v,j)=>s+v*t[j],0)),scale=1+Math.max(...a.map(Math.abs));a.forEach((v,i)=>near(run.a[i],v,1e-7*scale,'dual a'));
+  for(const x of [-.3,0,.37,1,1.3]){const k=tr.map(q=>Math.exp(-.5*((x-q.x)/l)**2)),Cik=Ci.map(r=>r.reduce((s,v,j)=>s+v*k[j],0)),m=k.reduce((s,v,i)=>s+v*a[i],0),vf=1-k.reduce((s,v,i)=>s+v*Cik[i],0),q=run.predict(x);near(q.m,m,1e-7*scale,'mean');near(q.vf,Math.max(0,vf),1e-7,'variance');near(q.vt,q.vf+s2,1e-15,'vt');assert(q.vf>=0&&q.vf<=1+1e-12)}
+  near(run.evidence,-.5*t.reduce((s,v,i)=>s+v*a[i],0)-.5*logdet(C)-.5*n*Math.log(2*Math.PI),1e-6*(1+Math.abs(run.evidence)),'evidence');
+ }
+ // Variance does not depend on t (6.67); far from data it returns to the prior k(x,x) + sigma^2.
+ {const run=app.gpFit(base,42),scaled=app.gpFitData(run.data.train.map(q=>({x:q.x,y:3*q.y+1})),run.l,run.s2);for(const x of [0,.5,1.15])near(scaled.predict(x).vf,run.predict(x).vf,1e-15,'variance independent of t');near(run.predict(1.3).vt,1+run.s2,1e-3,'prior far away')}
+ // Gradient of ln p(t | l) (6.70 form) against a central difference.
+ for(const logell of [-1.5,-1,-.6,-.2]){const run=app.gpFit({...base,logell},42),tr=run.data.train,l=run.l,s2=run.s2,C=tr.map((a,i)=>tr.map((b,j)=>Math.exp(-.5*((a.x-b.x)/l)**2)+(i===j?s2:0))),dC=tr.map(a=>tr.map(b=>Math.exp(-.5*((a.x-b.x)/l)**2)*(a.x-b.x)**2/l**3)),Ci=inv(C),t=tr.map(q=>q.y),al=Ci.map(r=>r.reduce((s,v,j)=>s+v*t[j],0));let tr1=0,quad=0;for(let i=0;i<tr.length;i++)for(let j=0;j<tr.length;j++){tr1+=Ci[i][j]*dC[j][i];quad+=al[i]*dC[i][j]*al[j]}const g=-.5*tr1+.5*quad,h=1e-5,num=(app.gpFitData(tr,l+h,s2).evidence-app.gpFitData(tr,l-h,s2).evidence)/(2*h);near(g,num,1e-5*(1+Math.abs(num)),'evidence gradient')}
+ // Prior samples: L L^T reproduces K + jitter, and many samples have unit variance and correlation k at distance 0.1.
+ for(const logell of [-2,-1,0]){const l=10**logell,K=app.GP_GRID.map((a,i)=>app.GP_GRID.map((b,j)=>app.gpK(a,b,l)+(i===j?app.GP_JITTER:0))),L=app.gpChol(K);let worst=0;for(let i=0;i<K.length;i+=7)for(let j=0;j<=i;j+=5){let s=0;for(let k=0;k<=j;k++)s+=L[i][k]*L[j][k];worst=Math.max(worst,Math.abs(s-K[i][j]))}assert(worst<1e-12,'cholesky '+logell);assert.strictEqual(app.gpPrior(l,42,5).length,5)}
+ {const S=app.gpPrior(.1,42,400),i=40,j=45;let v=0,c=0;S.forEach(s=>{v+=s[i]*s[i];c+=s[i]*s[j]});v/=400;c/=400;assert(Math.abs(v-1)<.2,'prior variance '+v);assert(Math.abs(c-app.gpK(app.GP_GRID[i],app.GP_GRID[j],.1))<.15,'prior covariance '+c);near(app.GP_GRID[j]-app.GP_GRID[i],.1,1e-12,'grid spacing')}
+ // Lesson numbers.
+ const run=app.gpFit(base,42);assert.strictEqual(run.data.train.length,12);assert.strictEqual([run.train,run.valid].map(v=>v.toFixed(4)).join(),'0.0096,0.1121');near(run.evidence,-9.294,5e-4,'evidence default');
+ assert.strictEqual([.1,.2,.3].map(d=>app.gpK(0,d,.1).toFixed(4)).join(),'0.6065,0.1353,0.0111');assert.strictEqual([.1,.3].map(l=>run.data.train.filter(q=>app.gpK(q.x,.5,l)>.5).length).join(),'2,8');
+ const hand=app.gpFitData([{x:0,y:1},{x:.1,y:.5}],.1,.1);assert.strictEqual(Array.from(hand.a).map(v=>v.toFixed(3)).join(),'0.946,-0.067');near(hand.predict(.05).m,.776,5e-4,'hand y');near(app.gpK(.05,0,.1),.8825,5e-5,'k(.05)');
+ const q5=run.predict(.5),q115=run.predict(1.15);assert.strictEqual([q5.m,Math.sqrt(q5.vt),q115.m,Math.sqrt(q115.vt),Math.sqrt(1+run.s2)].map(v=>v.toFixed(2)).join(),'-0.11,0.33,0.01,0.99,1.03');
+ const rows=app.gpEvidenceCurve(base,42),best=rows.reduce((m,q)=>q.evidence>m.evidence?q:m),bestV=rows.reduce((m,q)=>q.valid<m.valid?q:m);near(best.lg,-.6,1e-9,'best l');near(best.evidence,-6.44,5e-3,'best evidence');near(best.valid,.072,5e-4,'best valid');near(bestV.lg,-.55,1e-9,'valid min l');near(bestV.valid,.071,5e-4,'valid min');near(10**bestV.lg,.28,5e-3,'0.28');
+ const r05=app.gpEvidenceCurve({...base,logsn:Math.log10(.05)},42),b05=r05.reduce((m,q)=>q.evidence>m.evidence?q:m);near(10**b05.lg,.089,5e-4,'sigma .05 best l');near(b05.evidence,-9.54,5e-3,'sigma .05 best evidence');
+ assert.strictEqual(app.quizBank.gp.map(q=>q.correct).join(),'0,1,3,2,0');assert.strictEqual(app.quizBank.gp[3].setup.x0,1.15);
 }
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
