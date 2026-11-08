@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -89,6 +89,9 @@ function inspect() {
   // Neural network: long training runs in the browser reproduce the numbers that tests/smoke.cjs checks in Node (lesson 5 example).
   const nnNums = await page.evaluate(() => { const b = PRML.defaults.nn, r = PRML.nnRun(b, 42), m2 = [1, 2, 3, 4, 5].map(i => PRML.nnAt(PRML.nnRun({ ...b, M: 2, init: i }, 42), 10000)); return { d: [10, 1000, 10000].map(k => PRML.nnAt(r, k).train.toFixed(3)).join(), t: m2.map(s => s.train.toFixed(3)).join(), v: m2.map(s => s.valid.toFixed(3)).join() }; });
   assert.deepStrictEqual(nnNums, { d: '0.156,0.055,0.014', t: '0.043,0.043,0.043,0.043,0.038', v: '0.147,0.144,0.096,0.096,0.190' }, 'neural network numbers match Node');
+  // Gaussian mixture EM: the Chromium engine must reproduce the Node lesson numbers (engine-independent exp, rounded data).
+  const gmmNums = await page.evaluate(() => { const b = PRML.defaults.gmm, r = PRML.gmmRun(b, 42), f = r.models[50]; return { ll: [1, 5, 10, 35, 50].map(k => r.ll[k].toFixed(2)).join(), m: [...f.pi, ...f.mu, ...f.s].map(v => v.toFixed(3)).join(), sym: PRML.gmmRun({ ...b, init: 0 }, 42).ll[50].toFixed(2), best: PRML.gmmBest(b, 42).toFixed(2), cross: PRML.gmmCrossing(r.data, PRML.gmmBest(b, 42)).toFixed(2) }; });
+  assert.deepStrictEqual(gmmNums, { ll: '-442.71,-438.70,-420.06,-416.61,-416.60', m: '0.568,0.432,10.086,13.845,0.919,1.551', sym: '-444.45', best: '-416.60', cross: '-13.03' }, 'GMM numbers in Chromium');
   // Equal-scale Gaussian chart: both axes share one tick spacing, and the y axis shows a usable scale.
   for (const [vw, step] of [[1440, 0], [1440, 3], [390, 0], [390, 3]]) {
     await page.setViewportSize({ width: vw, height: vw > 500 ? 900 : 844 });
