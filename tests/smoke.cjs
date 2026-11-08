@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,kalman');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -246,6 +246,37 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const rows=app.gpEvidenceCurve(base,42),best=rows.reduce((m,q)=>q.evidence>m.evidence?q:m),bestV=rows.reduce((m,q)=>q.valid<m.valid?q:m);near(best.lg,-.6,1e-9,'best l');near(best.evidence,-6.44,5e-3,'best evidence');near(best.valid,.072,5e-4,'best valid');near(bestV.lg,-.55,1e-9,'valid min l');near(bestV.valid,.071,5e-4,'valid min');near(10**bestV.lg,.28,5e-3,'0.28');
  const r05=app.gpEvidenceCurve({...base,logsn:Math.log10(.05)},42),b05=r05.reduce((m,q)=>q.evidence>m.evidence?q:m);near(10**b05.lg,.089,5e-4,'sigma .05 best l');near(b05.evidence,-9.54,5e-3,'sigma .05 best evidence');
  assert.strictEqual(app.quizBank.gp.map(q=>q.correct).join(),'0,1,3,2,0');assert.strictEqual(app.quizBank.gp[3].setup.x0,1.15);
+}
+// ---- Kalman filter module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const base=app.defaults.kalman;
+ // Filtered mean and variance equal the posterior of z_n given x_1..x_n from the full joint Gaussian (independent of the recursion).
+ for(const q of [.2,1,3])for(const r of [.5,3,10])for(const s0 of [.5,10])for(const lf of [-1,0,1]){
+  const p={...base,q,r,s0,logqf:lf},run=app.kfRun(p,42),x=run.data.x,g=run.gammaF,S=r*r,V0=s0*s0;
+  for(const n of [1,2,7,25,40]){const cz=(i,j)=>V0+(Math.min(i,j)-1)*g,Cx=Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>cz(i+1,j+1)+(i===j?S:0))),L=app.gpChol(Cx),kz=Array.from({length:n},(_,i)=>cz(n,i+1)),a=app.gpBack(L,app.gpForward(L,x.slice(0,n))),b=app.gpForward(L,kz);
+   const m=kz.reduce((s,v,i)=>s+v*a[i],0),v=cz(n,n)-b.reduce((s,t)=>s+t*t,0),row=run.rows[n-1];near(row.mu,m,1e-8*(1+Math.abs(m)),'joint mean');near(row.V,v,1e-8*(1+v),'joint variance');
+   near(1/row.V,1/row.P+1/S,1e-9/row.V,'precision adds')}
+ }
+ // Steady state: the recursion converges to the closed form, E(K) at K_inf equals V_inf and is the minimum over K.
+ for(const g of [.01,.3,1,9,25])for(const S of [.04,1,9,100]){const st=app.kfSteady(g,S);let V=1e3;for(let i=0;i<5000;i++){const P=V+g;V=P*S/(P+S)}near(V,st.V,1e-9*(1+st.V),'steady V');near(st.P,st.V+g,1e-9*(1+st.P),'steady P');near(app.kfErrVar(st.K,g,S),st.V,1e-9*(1+st.V),'E at K_inf');
+  for(const d of [-.01,.01]){const K=Math.min(1,Math.max(1e-6,st.K+d));assert(app.kfErrVar(K,g,S)>=st.V-1e-12,'E minimum')}}
+ // E(K) against a long simulation with a fixed gain.
+ {const rr=(x=>()=>{x=x+0x6D2B79F5|0;let t=Math.imul(x^x>>>15,1|x);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(7),nrm=()=>Math.sqrt(-2*Math.log(1-rr()))*Math.cos(2*Math.PI*rr());for(const K of [.033,.282,.923]){let e=0,acc=0;const N=1000000;for(let i=0;i<N;i++){e=(1-K)*(e+nrm())-K*3*nrm();if(i>1000)acc+=e*e}const E=acc/(N-1001);assert(Math.abs(E/app.kfErrVar(K,1,9)-1)<.03,'simulated E '+K+' '+E)}}
+ // Raw readings: scaling a noise level keeps the random shapes (same standard normals).
+ {const a=app.kfData(base,42),b=app.kfData({...base,r:6},42);a.x.forEach((v,i)=>near(b.x[i]-a.z[i],2*(v-a.z[i]),1e-12,'noise scales'));assert.strictEqual(a.z.length,app.KF_N)}
+ // Lesson numbers.
+ const run=app.kfRun(base,42),{z,x}=run.data,R=run.rows,f2=v=>v.toFixed(2),mean=x.reduce((s,v)=>s+v,0)/x.length;
+ assert.strictEqual([z[0],z[39],mean,run.rawRms].map(f2).join(),'0.27,-4.13,-2.45,2.99');
+ assert.strictEqual([R[8].mu,R[8].V,R[9].P,Math.sqrt(R[8].V),Math.sqrt(R[9].P)].map(f2).join(),'1.98,2.56,3.56,1.60,1.89');
+ assert.strictEqual([R[9].K.toFixed(3),f2(x[9]),f2(R[9].innov),f2(R[9].mu),f2(R[9].V),f2(z[9])].join(),'0.283,3.00,1.02,2.27,2.55,2.81');
+ const st=app.kfSteady(1,9);assert.strictEqual([R[0].K,R[1].K,R[2].K,st.K].map(v=>v.toFixed(3)).join(),'0.917,0.507,0.382,0.282');near((1-st.K)**10,.036,5e-4,'weight 10 steps');
+ assert.strictEqual([run.filtRms,Math.sqrt(st.V)].map(f2).join(),'1.59,1.59');
+ const lo=app.kfSteady(.01,9),hi=app.kfSteady(100,9);assert.strictEqual([lo.K.toFixed(3),f2(Math.sqrt(app.kfErrVar(lo.K,1,9))),f2(Math.sqrt(lo.V)),hi.K.toFixed(3),f2(Math.sqrt(app.kfErrVar(hi.K,1,9)))].join(),'0.033,3.83,0.54,0.923,2.78');
+ const tune=app.kfTuneCurve(base,42);assert.strictEqual([tune[0].rms,tune[40].rms,tune[80].rms].map(f2).join(),'2.70,1.59,2.76');near(tune[40].lf,0,1e-12,'tune grid');assert.strictEqual(tune.reduce((m,q)=>q.theory<m.theory?q:m).lf,tune[40].lf);
+ // Expected error over a 40-step run with a too-small assumed Gamma stays below the long-run value (lesson 5 note).
+ {const g=.01;let V=100,E=0,acc=0;for(let n=0;n<40;n++){const P=n===0?100:V+g,k=P/(P+9);E=n===0?(1-k)**2*9+k*k*9:(1-k)**2*(E+1)+k*k*9;V=(1-k)*P;acc+=E}assert(Math.sqrt(acc/40)<Math.sqrt(app.kfErrVar(app.kfSteady(g,9).K,1,9))-1,'40-step transient')}
+ assert.strictEqual(app.quizBank.kalman.map(q=>q.correct).join(),'1,2,0,3,1');
 }
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
