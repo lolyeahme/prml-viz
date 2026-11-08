@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -432,6 +432,38 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const pick=(l,key)=>{const S=app.ltSrm(42,l,.05);return S.reduce((a,b)=>b[key]<a[key]?b:a)},S2=app.ltSrm(42,200,.05);
   assert.strictEqual([pick(200,'bound').k,f3(pick(200,'bound').bound),pick(200,'test').k,f3(pick(200,'test').test),f3(S2[16].train),f3(S2[16].test),S2.findIndex(o=>o.bound>1),pick(2000,'bound').k,f3(pick(2000,'bound').bound),pick(2000,'test').k].join(),'3,0.713,4,0.116,0.035,0.141,7,4,0.236,4')}
  assert.strictEqual(app.quizBank.lt.map(q=>q.correct).join(),'2,1,3,1,3');
+}
+// ---- Reinforcement learning module (unchecked against the materials; checked here for internal consistency).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f3=v=>v.toFixed(3),S=app.rlStates(),NT=S.filter(s=>!app.rlTerminal(s));
+ // Transitions: probabilities are non-negative and sum to 1, never enter the wall (cell 14), and a simulated step matches them.
+ for(const sl of[0,.2,.5])for(const s of NT)for(let a=0;a<4;a++){const T=app.rlTrans(s,a,sl);near(T.reduce((q,[p])=>q+p,0),1,1e-15,'sum');T.forEach(([p,t])=>{assert(p>=0&&t!==14&&t>=0&&t<24,'transition')})}
+ {const r=(()=>{let x=11;return()=>(x=(x*48271)%2147483647)/2147483647})(),cnt=new Map(),n=100000;for(let i=0;i<n;i++){const t=app.rlStep(7,1,.2,r);cnt.set(t,(cnt.get(t)||0)+1)}
+  app.rlTrans(7,1,.2).forEach(([p,t])=>near((cnt.get(t)||0)/n,p,4*Math.sqrt(p*(1-p)/n),'simulated step'))}
+ // Random policy: after 200 sweeps V satisfies the Bellman expectation equation; each sweep shrinks the change by at least gamma.
+ for(const g of[.5,.9,.99])for(const sl of[0,.2,.4]){const E=app.rlEvalRandom(g,sl,200),V=E.hist[200];if(g<.99)NT.forEach(s=>near(V[s],[0,1,2,3].reduce((q,a)=>q+app.rlQ(V,s,a,g,sl)/4,0),1e-9,'Bellman expectation'));
+  for(let k=2;k<=200;k++)assert(E.delta[k]<=g*E.delta[k-1]+1e-12,'contraction');
+  // Value iteration: V* satisfies the optimality equation, its greedy policy (solved exactly) attains V*, and 300 random deterministic
+  // policies never beat it.
+  const VI=app.rlValueIter(g,sl,200),Vs=VI.hist[200];if(g<.99){NT.forEach(s=>near(Vs[s],Math.max(...[0,1,2,3].map(a=>app.rlQ(Vs,s,a,g,sl))),1e-9,'Bellman optimality'));const Vp=app.rlEvalPolicy(app.rlPolicyOf(Vs,g,sl),g,sl);NT.forEach(s=>near(Vp[s],Vs[s],1e-8,'greedy attains V*'))}
+  for(let k=2;k<=200;k++)assert(VI.delta[k]<=g*VI.delta[k-1]+1e-12,'VI contraction');
+  if(sl===0)near(Vs[0],-.4*(1-g**6)/(1-g)+10*g**6,1e-9,'shortest safe route '+g)}
+ {const g=.9,sl=.2,Vs=app.rlValueIter(g,sl,300).hist[300],r=(()=>{let x=5;return()=>(x=(x*48271)%2147483647)/2147483647})();
+  for(let i=0;i<300;i++){const pi=Array.from({length:24},()=>Math.floor(r()*4)),V=app.rlEvalPolicy(pi,g,sl);NT.forEach(s=>assert(V[s]<=Vs[s]+1e-9,'V* is optimal'));NT.forEach(s=>near(V[s],app.rlQ(V,s,pi[s],g,sl),1e-9,'linear solve'))}}
+ // Episodes: the return recursion G_t = r + gamma G_{t+1}; 20000 random-policy episodes average close to V(S) (60-move cap adds < 0.02).
+ {const E=app.rlEpisode(43,.2);let G=0;for(let t=E.rew.length-1;t>=0;t--)G=E.rew[t]+.9*G;near(G,app.rlReturn(E.rew,.9),1e-12,'recursion');
+  let s=0,s2=0;const n=20000;for(let i=0;i<n;i++){const v=app.rlReturn(app.rlEpisode(1000+i,.2).rew,.9);s+=v;s2+=v*v}const m=s/n,sd=Math.sqrt(s2/n-m*m);near(m,app.rlEvalRandom(.9,.2,200).hist[200][0],4*sd/Math.sqrt(n)+.02,'Monte Carlo V(S)')}
+ // Q-learning without slip reaches the optimal greedy policy for each epsilon; lesson numbers.
+ for(const e of[.05,.2,.5]){const C=app.rlCurve(app.rlQLearn(42,.9,0,e,.1,2000),.9,0);near(C[200],3.4402,1e-4,'Q-learning slip 0 '+e)}
+ {const ep=n=>{const x=app.rlEpisode(n,.2);return[x.rew.length,f3(app.rlReturn(x.rew,.9)),f3(x.rew.reduce((a,b)=>a+b,0))].join('/')};assert.strictEqual([ep(42),ep(44)].join(),'60/-3.993/-24.000,12/-5.883/-14.400');
+  const R=app.rlEvalRandom(.9,.2,200);assert.strictEqual([R.hist[1][0],R.hist[2][0],R.hist[10][0],R.hist[200][0],R.hist[200][11],R.hist[200][8],R.hist[200][9],R.hist[200][23]].map(f3).join()+','+R.delta.findIndex((d,i)=>i>0&&d<1e-3),'-0.400,-1.300,-4.571,-5.722,1.716,-6.987,-5.807,-2.768,50');
+  const vi=sl=>{const V=app.rlValueIter(.9,sl,200);return[f3(V.hist[200][0]),V.delta.findIndex((d,i)=>i>0&&d<1e-3)].join('/')};assert.strictEqual([vi(0),vi(.2),vi(.4)].join(),'3.440/9,0.025/25,-1.708/36');
+  const V2=app.rlValueIter(.9,.2,200).hist[200],V4=app.rlValueIter(.9,.4,200).hist[200];assert.strictEqual([app.rlEvalPolicy(app.rlPolicyOf(V2,.9,.2),.9,.4)[0],app.rlEvalPolicy(app.rlPolicyOf(V4,.9,.4),.9,.2)[0]].map(f3).join(),'-2.290,-0.334');
+  const L=app.rlQLearn(42,.9,.2,.1,.1,2000),pis=app.rlPolicyOf(V2,.9,.2),row=n=>{const pi=app.rlQPolicy(L.snaps[n/10]);return[f3(app.rlEvalPolicy(pi,.9,.2)[0]),NT.filter(s=>pi[s]===pis[s]).length].join('/')},ma=n=>f3(L.rets.slice(n-100,n).reduce((a,b)=>a+b,0)/100);
+  assert.strictEqual([row(100),row(300),row(2000),ma(100),ma(1000)].join(),'-0.277/16,-0.277/16,-0.350/16,-2.497,-0.863');
+  const curves=[.05,.2,.5].map(e=>{const Q=app.rlQLearn(42,.9,.2,e,.1,2000),C=app.rlCurve(Q,.9,.2);return[f3(C[200]),f3(Q.rets.slice(1900).reduce((a,b)=>a+b,0)/100),f3(C[100])].join('/')});assert.strictEqual(curves.join(),'-0.409/-0.548/-0.387,-0.358/-1.345/-0.380,-0.318/-3.528/0.005')}
+ assert.strictEqual(app.quizBank.rl.map(q=>q.correct).join(),'1,2,0,1,2');
 }
 // ---- Graphical models module.
 {
