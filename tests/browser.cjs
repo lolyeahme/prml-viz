@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {

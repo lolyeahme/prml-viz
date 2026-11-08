@@ -9,7 +9,7 @@ models.js 保存九类候选主题的数值函数草稿。**它未集成、缺�
 | 单隐层网络 | initNet、netForward、netGradient、trainNet |
 | RBF 核回归 | choleskySolve、rbf、kernelModel |
 | 高斯混合与 EM | mixtureData、mixtureFit |
-| PCA | pcaModel |
+| PCA（已由正式模块取代，见下） | pcaModel |
 | 隐状态序列过滤 | sequenceModel |
 | 有限状态 MDP | mdpTransitions、valueIteration |
 | 简化高斯混合扩散例子 | diffusionModel |
@@ -23,3 +23,5 @@ models.js 保存九类候选主题的数值函数草稿。**它未集成、缺�
 2026-11-06：二分类已作为正式模块加入 src/app.js，按 PRML 第 1.5、4.2、4.3.2 节重新建模（同方差高斯两类、理论后验、阈值与代价、交叉熵牛顿法拟合、线性可分），没有沿用这里的 classData 与 classStats；后者的概率截断问题因此不再影响页面。
 
 2026-11-08：梯度下降已作为正式模块加入 src/app.js，用最小点精确已知的线性标定问题重新建模（二次误差、Hessian 特征分解、学习率上限、条件数、批量/随机/mini-batch），没有沿用这里的 descent。
+
+2026-11-08：PCA 已作为正式模块加入 src/app.js（投影、最大方差、最小误差、单位与标准化、白化），没有沿用这里的 pcaModel。
