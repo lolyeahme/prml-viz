@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'mcmc', 'kalman', 'ens'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'mcmc', 'kalman', 'ens', 'lt'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -105,6 +105,8 @@ function inspect() {
   assert.deepStrictEqual(mcNums, { direct: '-0.436565103', rej: '3.959737,91', mh: '0.700000,0.949267,0.489065', gibbs: '-2.429128,-2.200772', mh1: '5,0.065500,0.880490' }, 'sampling numbers in Chromium');
   const ensNums = await page.evaluate(() => { const B = PRML.ensBag(42, 50, 1), C = PRML.ensAdaCurve(42, 150, .05), T = PRML.ensTreeEval(42, 4, .05); return { bag: [B.curve[19].eav, B.curve[19].ecom, B.single].map(v => v.toFixed(9)).join(), ada: [C.A.rounds[9].alpha, C.out[149].exp, C.out[149].test].map(v => v.toFixed(9)).join(), tree: [T.leaves.length, T.train, T.test].join() }; });
   assert.deepStrictEqual(ensNums, { bag: '0.071236667,0.013761369,0.012981835', ada: '0.481461899,0.178606512,0.196000000', tree: '9,0.9166666666666666,0.8585' }, 'combining-model numbers in Chromium');
+  const ltNums = await page.evaluate(() => { const R = PRML.ltRuns(42, 200, 2000), G = PRML.ltGuessers(42, 1000, 200), S = PRML.ltSrm(42, 500, .05); return { runs: [R[0][199], R[7][1999]].map(v => v.toFixed(9)).join(), guess: Math.min(...G).toFixed(9), dich: [PRML.ltDichotomies(5, 1).count, PRML.ltPacN(3, .1, .1).toFixed(6)].join(), srm: [S[4].train, S[4].test, S[4].bound].map(v => v.toFixed(9)).join() }; });
+  assert.deepStrictEqual(ltNums, { runs: '0.165000000,0.202000000', guess: '0.375000000', dich: '18,29299.433066', srm: '0.078000000,0.103250000,0.428800491' }, 'learning-theory numbers in Chromium');
   const pgmNums = await page.evaluate(() => { const b = PRML.defaults.pgm, d = PRML.pgmDenoise(b, 42), c = PRML.pgmChain(2); return { fuel: [PRML.pgmFuel(b, { g: 0 }), PRML.pgmFuel(b, { g: 0, b: 0 })].map(v => v.toFixed(6)).join(), icm: [d.errY, d.errX, d.eX].map(v => v.toFixed(6)).join(), chain: c.marg[3].map(v => v.toFixed(6)).join() }; });
   assert.deepStrictEqual(pgmNums, { fuel: '0.257143,0.111111', icm: '0.093099,0.039714,-5319.200000', chain: '0.457815,0.192345,0.349840' }, 'graphical-model numbers in Chromium');
   // Kalman lesson numbers recomputed in Chromium (data rounded to 1e-9; the filter is arithmetic only).
