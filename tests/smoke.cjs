@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -337,6 +337,59 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  {const L=app.mcMetro1(3,2,60000,-2,11);near(L.right,app.mcRightProb(3),.03,'long-run P(z>0)');
   const r=[.3,1,2].map(h=>app.mcMetro1(3,h,2000,-2,42));assert.strictEqual(r.map(m=>[m.switches,f3(m.right)].join('/')).join(),'5/0.066,66/0.304,174/0.365');assert.strictEqual([r[0].acc,r[2].acc].map(v=>f1(100*v)).join(),'81.0,38.8');assert.strictEqual(f3(app.mcRightProb(3)),'0.400')}
  assert.strictEqual(app.quizBank.mcmc.map(q=>q.correct).join(),'1,2,1,2,3');
+}
+// ---- Combining models module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f3=v=>v.toFixed(3),f4=v=>v.toFixed(4);
+ // Committees: each prefix of the 50-model run is the run with fewer models; E_COM <= E_AV for every M (Cauchy-Schwarz);
+ // E_COM recomputed from the stored predictions; with M = 1 both equal the single model's error.
+ for(const boot of[0,1]){const B=app.ensBag(42,50,boot),S=app.ensBag(42,20,boot);assert.deepStrictEqual(S.curve,B.curve.slice(0,20),'prefix '+boot);
+  B.curve.forEach(c=>assert(c.ecom<=c.eav+1e-15,'E_COM <= E_AV'));near(B.curve[0].ecom,B.curve[0].eav,1e-15,'M = 1');
+  for(const M of[3,17,50]){const avg=app.ENS_GRID.map((_,i)=>B.Y.slice(0,M).reduce((s,y)=>s+y[i],0)/M);near(avg.reduce((s,v,i)=>s+(v-B.h[i])**2,0)/avg.length,B.curve[M-1].ecom,1e-12,'E_COM '+M)}
+  if(boot)B.sets.forEach(s=>s.forEach(q=>assert(B.data.includes(q),'bootstrap draws from the data')));else assert.strictEqual(B.sets[0],B.data)}
+ {const I=app.ensBag(42,50,0).curve,Bt=app.ensBag(42,50,1),Bc=Bt.curve;
+  assert.strictEqual([Bc[19].eav,Bc[19].ecom,Bt.single,I[19].eav,I[19].ecom].map(f4).join(),'0.0712,0.0138,0.0130,0.0279,0.0039');
+  assert.strictEqual([I[4].ecom,I[4].eav/5,I[49].ecom,I[49].eav/50,Bc[49].ecom,Bc[49].eav/50,Bc[9].ecom].map(f4).join(),'0.0044,0.0046,0.0022,0.0007,0.0117,0.0024,0.0119');
+  near(1-(19/20)**20,.64,.005,'distinct fraction')}
+ // Decision stumps: the search matches brute force over every threshold (all data values +- 0.01 and midpoints), both polarities, under random weights.
+ {const pts=app.ensTrain(42,.05),r=(()=>{let x=7;return()=>(x=(x*48271)%2147483647)/2147483647})();
+  for(let k=0;k<5;k++){const w=pts.map(()=>r()),st=app.ensStump(pts,w);let best=Infinity;
+   for(const f of['x','y']){const v=[...new Set(pts.map(q=>q[f]))].sort((a,b)=>a-b),thr=[v[0]-.01,...v.slice(1).map((x,i)=>(x+v[i])/2),v[v.length-1]+.01];
+    for(const t of thr)for(const s of[1,-1]){const e=pts.reduce((a,q,i)=>a+(((q[f]>t?1:-1)*s)!==q.t?w[i]:0),0);best=Math.min(best,e)}}
+   near(st.err,best,1e-12,'stump '+k);near(pts.reduce((a,q,i)=>a+(((q[st.f]>st.thr?1:-1)*st.s)!==q.t?w[i]:0),0),st.err,1e-12,'stump error')}}
+ // AdaBoost: eps < 1/2, alpha = ln((1 - eps)/eps), the weights are proportional to exp(-t f_m), each round multiplies the exponential
+ // error by 2 sqrt(eps (1 - eps)), alpha_m minimises it along its direction, and the training error never exceeds it.
+ for(const flip of[0,.05,.15]){const C=app.ensAdaCurve(42,150,flip),A=C.A,N=A.pts.length;let prev=1;
+  A.rounds.forEach((R,m)=>{assert(R.eps<.5,'eps < 0.5');near(R.alpha,Math.log((1-R.eps)/R.eps),1e-12,'alpha');near(R.w.reduce((a,b)=>a+b,0),1,1e-12,'weights sum');
+   const fm=A.pts.map(q=>{let s=0;for(let l=0;l<m;l++)s+=A.rounds[l].alpha*((q[A.rounds[l].f]>A.rounds[l].thr?1:-1)*A.rounds[l].s);return s/2}),ew=fm.map((v,i)=>Math.exp(-A.pts[i].t*v)),Z=ew.reduce((a,b)=>a+b,0);
+   if(m%10===0)R.w.forEach((v,i)=>near(v,ew[i]/Z,1e-12,'w ~ exp(-t f)'));
+   const o=C.out[m];near(o.exp/prev,2*Math.sqrt(R.eps*(1-R.eps)),1e-9,'factor '+m);assert(o.train<=o.exp,'0-1 <= exp');prev=o.exp;
+   if(m<20){const y=A.pts.map(q=>(q[R.f]>R.thr?1:-1)*R.s),E=a=>A.pts.reduce((s,q,i)=>s+ew[i]*Math.exp(-q.t*a*y[i]/2),0);for(const d of[.01,-.01])assert(E(R.alpha+d)>E(R.alpha),'alpha optimal')}});
+  for(let m=1;m<150;m++)assert(C.out[m].exp<C.out[m-1].exp,'exp error decreases')}
+ {const C=app.ensAdaCurve(42,150,.05),A=C.A,o=m=>C.out[m-1],R=m=>A.rounds[m-1];
+  assert.strictEqual([A.pts.filter(q=>q.t>0).length,A.pts.filter(q=>(q.x*q.x+q.y*q.y<1.6?1:-1)!==q.t).length].join(),'38,7');
+  assert.strictEqual([R(1).eps,R(1).alpha,Math.exp(R(1).alpha),R(2).thr,o(10).train,o(10).test,o(10).exp,o(150).train,o(150).test,o(150).exp].map(f3).join(),'0.317,0.769,2.158,0.878,0.133,0.221,0.614,0.025,0.196,0.179');
+  assert.strictEqual([R(1).f,R(2).f,R(2).s].join(),'x,y,-1');near(R(1).eps,38/120,1e-12,'first stump misses the 38 positives');
+  const t=C.out.map(q=>q.test),mn=Math.min(...t);assert.strictEqual([t.indexOf(mn)+1,f3(mn)].join(),'29,0.158');
+  const w=R(150).w,i=w.indexOf(Math.max(...w)),q=A.pts[i];assert.strictEqual([f3(w[i]*120),q.x.toFixed(2),q.y.toFixed(2),q.t].join(),'6.286,0.02,0.59,-1');
+  const z=app.ensAdaCurve(42,150,0).out[149],h=app.ensAdaCurve(42,150,.15).out[149];assert.strictEqual([z.train,z.test,h.test].map(f3).join(),'0.000,0.072,0.310')}
+ // Classification trees: the first split is the best of all axis splits by weighted Gini; leaves tile the square; every
+ // training point lies in its leaf box; a split never raises the weighted Gini.
+ {const gini=app.ensGini;
+  for(const d of[1,2,3,4,5,6,8]){const E=app.ensTreeEval(42,d,.05);near(E.leaves.reduce((s,L)=>s+(L.box[1]-L.box[0])*(L.box[3]-L.box[2]),0),16,1e-9,'tiling '+d);
+   E.tr.forEach(q=>{const L=E.leaves.find(L=>q.x>L.box[0]-1e-12&&q.x<=L.box[1]+1e-12&&q.y>L.box[2]-1e-12&&q.y<=L.box[3]+1e-12);assert(L,'point in a leaf')});
+   assert.strictEqual(E.leaves.reduce((s,L)=>s+L.n,0),120,'leaf counts')}
+  const tr=app.ensTrain(42,.05);let best=Infinity;for(const f of['x','y']){const s=tr.slice().sort((a,b)=>a[f]-b[f]);for(let k=1;k<s.length;k++)best=Math.min(best,(k*gini(s.slice(0,k))+(s.length-k)*gini(s.slice(k)))/s.length)}
+  const T=app.ensTree(tr,1);near(gini(tr)-T.gain,best,1e-12,'best first split');
+  const rows=[1,2,3,4,5,6,8].map(d=>{const E=app.ensTreeEval(42,d,.05);return[E.leaves.length,f3(E.train),f3(E.test)].join('/')});
+  assert.strictEqual(rows.join(),'2/0.683/0.676,4/0.742/0.670,6/0.875/0.798,9/0.917/0.859,14/0.942/0.848,18/0.983/0.843,21/1.000/0.841');
+  assert.strictEqual([gini(tr),gini(tr)-T.gain,T.thr].map(f3).join()+','+T.f,'0.433,0.371,0.878,y');
+  // The loan table of the notes (p965): Gini(D, A = v) for every feature value, rounded to two decimals as in the notes.
+  const D=[[1,2,2,3,0],[1,2,2,2,0],[1,1,2,2,1],[1,1,1,3,1],[1,2,2,3,0],[2,2,2,3,0],[2,2,2,2,0],[2,1,1,2,1],[2,2,1,1,1],[2,2,1,1,1],[3,2,1,1,1],[3,2,1,2,1],[3,1,2,2,1],[3,1,2,1,1],[3,2,2,3,0]].map(r=>({a:r.slice(0,4),t:r[4]?1:-1}));
+  const gA=(k,v)=>{const L=D.filter(q=>q.a[k]===v),R=D.filter(q=>q.a[k]!==v);return(L.length*gini(L)+R.length*gini(R))/D.length};
+  assert.strictEqual([gA(0,1),gA(0,2),gA(0,3),gA(1,1),gA(2,1),gA(3,1),gA(3,2),gA(3,3)].map(v=>v.toFixed(2)).join(),'0.44,0.48,0.44,0.32,0.27,0.36,0.47,0.32')}
+ assert.strictEqual(app.quizBank.ens.map(q=>q.correct).join(),'1,2,3,0,2');
 }
 // ---- Graphical models module.
 {
