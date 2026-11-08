@@ -89,7 +89,7 @@ $$
 \mathbf H=\frac1N\sum_n\boldsymbol\phi_n\boldsymbol\phi_n^{\mathsf T}=\begin{pmatrix}1&\bar x\\\bar x&\bar x^2+0.25\end{pmatrix},\qquad\det\mathbf H=0.25 .
 $$
 
-噪声生成后减去均值并去掉与 x 相关的分量，使最小二乘解对任何种子和 xbar 都恰为 (1, 2) mm；残差仍不为零，所以单样本梯度在最小点处一般不为零。初始点固定为 (-1, -1) mm。等高线按 E - E* = c 画椭圆，半轴 sqrt(2c/λ_i) 沿特征向量 u_i。
+噪声生成后减去均值并去掉与 x 相关的分量，使最小二乘解对任何种子和 xbar 都恰为 (1, 2) mm；残差仍不为零，所以单样本梯度在最小点处一般不为零。初始点固定为 (-1, -1) mm。等高线按 E - E* = c 画椭圆，半轴 sqrt(2c/λ_i) 沿特征向量 u_i；c 由可见窗口反推，使外接框（半宽 sqrt(2c (H⁻¹)_kk)）落在窗口内，椭圆不被裁切。
 
 descentRun 每步用 B 个样本的平均梯度更新（B = 20 即批量梯度下降，与闭式解 (I - ηH)^K d0 完全一致；B = 1 为 LMS）。B < N 时每个 epoch 开始随机重排样本。偏离最小点超过 1e6 mm 时判为发散并停止。E - E* 用二次型 ½ dᵀHd 计算，避免两个接近的数相减。
 
