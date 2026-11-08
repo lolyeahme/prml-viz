@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,kalman');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -310,6 +310,33 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual([st.xb,h[1].mu,1/Math.sqrt(h[1].lam),h[2].a/h[2].b,h[4].a/h[4].b,h[8].a/h[8].b,1/Math.sqrt(h[8].lam),Math.sqrt(E.b/(E.l*(E.a-1)))].map(f3).join(),'1.297,1.284,0.091,3.968,3.744,3.724,0.163,0.182');
   assert.strictEqual([1/Math.sqrt(q50.lam),Math.sqrt(E50.b/(E50.l*(E50.a-1)))].map(f3).join(),'0.078,0.080')}
  assert.strictEqual(app.quizBank.vi.map(q=>q.correct).join(),'0,3,2,1,3');
+}
+// ---- Sampling and MCMC module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f3=v=>v.toFixed(3),f2=v=>v.toFixed(2),f1=v=>v.toFixed(1);
+ // Target, normaliser, moments and P(z > 0) against a fine grid.
+ for(const d of[0,1,3,5]){const h=1e-3;let Z=0,m1=0,m2=0,R=0;for(let z=-10;z<=10;z+=h){const v=app.mcPt(z,d)*h;Z+=v;m1+=v*z;m2+=v*z*z;if(z>0)R+=v}
+  near(Z,Math.sqrt(2*Math.PI)*.5,1e-9,'Z_p '+d);const mo=app.mcMoments(d);near(mo.mean,m1/Z,1e-9,'mean '+d);near(mo.v,m2/Z-(m1/Z)**2,1e-8,'var '+d);near(app.mcRightProb(d),R/Z,2e-3,'P(z>0) '+d)}
+ // Direct sampling: 8 x 2000 samples average to E[z] within 4 standard errors.
+ {const D=app.mcDirect(3,2000,8,42),all=D.flat(),mo=app.mcMoments(3);near(all.reduce((s,v)=>s+v,0)/all.length,mo.mean,4*Math.sqrt(mo.v/all.length),'direct mean');
+  assert.strictEqual([10,100,1000,2000].map(L=>f2(app.mcRunning(D[0])[L-1])).join(),'-1.18,-0.41,-0.33,-0.32');assert.strictEqual(D.map(a=>app.mcRunning(a)[299]).map(f2).sort().join(),'-0.18,-0.23,-0.26,-0.27,-0.31,-0.32,-0.41,-0.44')}
+ // Rejection: k q >= p~ everywhere, acceptance near Z_p / k, accepted samples follow p (mean, P(z > 0)).
+ for(const sq of[1,1.5,2,4]){const R=app.mcReject(3,sq,4000,7);for(let z=-8;z<=8;z+=.01)assert(R.k*Math.exp(-z*z/(2*sq*sq))/(sq*Math.sqrt(2*Math.PI))>=app.mcPt(z,3)*(1-1e-9),'envelope '+sq);
+  near(R.acc,R.rate,4*Math.sqrt(R.rate*(1-R.rate)/4000),'acceptance '+sq);const a=R.pts.filter(q=>q.acc).map(q=>q.z),mo=app.mcMoments(3);near(a.reduce((s,v)=>s+v,0)/a.length,mo.mean,4*Math.sqrt(mo.v/a.length),'accepted mean '+sq);const pr=a.filter(v=>v>0).length/a.length,p0=app.mcRightProb(3);near(pr,p0,4*Math.sqrt(p0*(1-p0)/a.length),'accepted P(z>0) '+sq)}
+ {const r=[1,1.5,4].map(sq=>app.mcReject(3,sq,300,42));assert.strictEqual(r.map(x=>[f2(x.k),f1(100*x.rate)].join('/')).join(),'6.74/18.6,3.96/31.7,6.46/19.4');assert.strictEqual(r[1].pts.filter(q=>q.acc).length,91);near(1.01**1000,20959.16,.01,'1.01^1000')}
+ // Metropolis and Gibbs on the correlated Gaussian: long runs recover mean 0, variance 1 and correlation rho; acceptance falls as h grows.
+ for(const rho of[.5,.9]){const M=app.mcMetro2(rho,1,40000,[-2,-2],11),s=app.mcStats2(M.path.slice(2001));s.m.forEach(v=>near(v,0,.12,'MH mean '+rho));s.v.forEach(v=>near(v,1,.15,'MH var '+rho));near(s.r,rho,.04,'MH corr '+rho);
+  const G=app.mcGibbs2(rho,20000,[-2,-2],11),g=app.mcStats2(G.full.slice(1001));g.m.forEach(v=>near(v,0,.1,'Gibbs mean '+rho));g.v.forEach(v=>near(v,1,.12,'Gibbs var '+rho));near(g.r,rho,.03,'Gibbs corr '+rho);
+  // Each Gibbs half-step changes exactly one coordinate.
+  for(let i=1;i<40;i++){const a=G.path[i-1],b=G.path[i];assert((a[0]===b[0])!==(a[1]===b[1]),'one coordinate')}}
+ {const acc=[.1,.3,1,3].map(h=>app.mcMetro2(.9,h,300,[-2,-2],42));for(let i=1;i<4;i++)assert(acc[i].acc<acc[i-1].acc,'acceptance falls');
+  assert.strictEqual(acc.map(m=>f1(100*m.acc)).join(),'88.3,70.0,29.3,6.7');assert.strictEqual(acc.map(m=>app.mcStats2(m.path.slice(1)).m.map(f2).join('/')).join(),'-1.71/-1.89,-0.46/-0.40,-0.01/-0.11,0.23/0.22');
+  const g=app.mcGibbs2(.9,300,[-2,-2],42),gs=app.mcStats2(g.full.slice(1));assert.strictEqual([...gs.m.map(f2),f2(gs.r)].join(),'-0.16,-0.15,0.92')}
+ // One-dimensional Metropolis: a long run with large steps recovers P(z > 0); small steps mix poorly.
+ {const L=app.mcMetro1(3,2,60000,-2,11);near(L.right,app.mcRightProb(3),.03,'long-run P(z>0)');
+  const r=[.3,1,2].map(h=>app.mcMetro1(3,h,2000,-2,42));assert.strictEqual(r.map(m=>[m.switches,f3(m.right)].join('/')).join(),'5/0.066,66/0.304,174/0.365');assert.strictEqual([r[0].acc,r[2].acc].map(v=>f1(100*v)).join(),'81.0,38.8');assert.strictEqual(f3(app.mcRightProb(3)),'0.400')}
+ assert.strictEqual(app.quizBank.mcmc.map(q=>q.correct).join(),'1,2,1,2,3');
 }
 // ---- Graphical models module.
 {

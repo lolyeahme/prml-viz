@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'kalman'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'mcmc', 'kalman'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -101,6 +101,8 @@ function inspect() {
   // Graphical-model numbers recomputed in Chromium.
   const viNums = await page.evaluate(() => { const b = PRML.viBound(.3, 0, 1), q = PRML.viFitQP(.3, -1.5, .6), pq = PRML.viFitPQ(.3), st = PRML.viGaussStats(PRML.viGaussData(10, 42)), vb = PRML.viVB(st, 12).q, E = PRML.viExact(st); return { bound: [b.lnpx, b.L, b.kl].map(v => v.toFixed(6)).join(), fit: [q.m, q.s, q.kl, pq.m, pq.s].map(v => v.toFixed(4)).join(), mf: PRML.viMeanField(.8, 4).kls[4].toFixed(6), gauss: [vb.a / vb.b, 1 / Math.sqrt(vb.lam), E.a / E.b, Math.sqrt(E.b / (E.l * (E.a - 1)))].map(v => v.toFixed(6)).join() }; });
   assert.deepStrictEqual(viNums, { bound: '-1.974605,-2.640082,0.665477', fit: '-1.1109,0.4846,0.8459,0.2472,1.2669', mf: '1.035114', gauss: '3.723408,0.163068,3.723407,0.181870' }, 'variational-inference numbers in Chromium');
+  const mcNums = await page.evaluate(() => { const R = PRML.mcReject(3, 1.5, 300, 42), M = PRML.mcMetro2(.9, .3, 300, [-2, -2], 42), G = PRML.mcGibbs2(.9, 300, [-2, -2], 42), L = PRML.mcMetro1(3, .3, 2000, -2, 42), D = PRML.mcDirect(3, 2000, 8, 42); return { direct: PRML.mcRunning(D[0])[299].toFixed(9), rej: [R.k.toFixed(6), R.pts.filter(p => p.acc).length].join(), mh: [M.acc, ...M.path[300]].map(v => v.toFixed(6)).join(), gibbs: G.full[300].map(v => v.toFixed(6)).join(), mh1: [L.switches, L.right.toFixed(6), L.zs[2000].toFixed(6)].join() }; });
+  assert.deepStrictEqual(mcNums, { direct: '-0.436565103', rej: '3.959737,91', mh: '0.700000,0.949267,0.489065', gibbs: '-2.429128,-2.200772', mh1: '5,0.065500,0.880490' }, 'sampling numbers in Chromium');
   const pgmNums = await page.evaluate(() => { const b = PRML.defaults.pgm, d = PRML.pgmDenoise(b, 42), c = PRML.pgmChain(2); return { fuel: [PRML.pgmFuel(b, { g: 0 }), PRML.pgmFuel(b, { g: 0, b: 0 })].map(v => v.toFixed(6)).join(), icm: [d.errY, d.errX, d.eX].map(v => v.toFixed(6)).join(), chain: c.marg[3].map(v => v.toFixed(6)).join() }; });
   assert.deepStrictEqual(pgmNums, { fuel: '0.257143,0.111111', icm: '0.093099,0.039714,-5319.200000', chain: '0.457815,0.192345,0.349840' }, 'graphical-model numbers in Chromium');
   // Kalman lesson numbers recomputed in Chromium (data rounded to 1e-9; the filter is arithmetic only).
