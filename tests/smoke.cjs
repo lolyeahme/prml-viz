@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,kalman');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,kalman');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -272,6 +272,44 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  assert.strictEqual([-1,0,1,2].map(z=>Math.max(0,1-z)+'/'+f3(Math.log1p(Math.exp(-z))/Math.LN2)).join(),'2/1.895,1/1.000,0/0.452,0/0.183');
  const k5=app.svmKernel(base,42),k1=app.svmKernel({...base,logell:-1},42);assert.strictEqual([k5.sv.filter(Boolean).length,(100*k5.train).toFixed(1),(100*k5.valid).toFixed(1),k1.sv.filter(Boolean).length,(100*k1.train).toFixed(1),(100*k1.valid).toFixed(1)].join(),'31,93.3,94.5,59,100.0,86.5');
  assert.strictEqual(app.quizBank.svm.map(q=>q.correct).join(),'1,2,3,0,1');
+}
+// ---- Variational inference module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f3=v=>v.toFixed(3),f2=v=>v.toFixed(2);
+ // Posterior and evidence against brute force on a fine grid: prior 0.6 N(-1.5, .25) + 0.4 N(1.5, .25), reading noise N(0, 1).
+ const gp=(z,m,v)=>Math.exp(-(z-m)*(z-m)/(2*v))/Math.sqrt(2*Math.PI*v),h=1e-3,zs=[];for(let z=-12;z<=12+1e-9;z+=h)zs.push(z);
+ const grid=x=>{const w=zs.map(z=>(.6*gp(z,-1.5,.25)+.4*gp(z,1.5,.25))*gp(x,z,1)),Z=w.reduce((s,v)=>s+v,0)*h;return{p:w.map(v=>v/Z),Z}};
+ for(const x of[-1,.3,1.7]){const P=app.viPost(x),G=grid(x);near(P.lnpx,Math.log(G.Z),1e-9,'ln p(x) '+x);zs.forEach((z,i)=>{if(i%500===0)near(app.viPdf(P,z),G.p[i],1e-9,'posterior '+x+' '+z)});
+  // KL(q || p) by quadrature against the fine grid, and the bound identity.
+  for(const[m,s]of[[0,1],[-1,.5],[1.2,.3],[2,1.8]]){let kl=0;zs.forEach((z,i)=>{const q=gp(z,m,s*s);if(q>0&&G.p[i]>0)kl+=h*q*Math.log(q/G.p[i])});const b=app.viBound(x,m,s);near(b.kl,kl,1e-6*Math.max(1,kl),'KL '+x+' '+m+' '+s);assert(b.L<b.lnpx,'bound below evidence');near(b.L+b.kl,b.lnpx,1e-12,'identity')}
+  // KL(p || q) over Gaussians is minimised by matching mean and variance.
+  const pq=app.viFitPQ(x),klpq=(m,s)=>{let v=0;zs.forEach((z,i)=>{if(G.p[i]>1e-300)v+=h*G.p[i]*Math.log(G.p[i]/gp(z,m,s*s))});return v},k0=klpq(pq.m,pq.s);for(const[dm,ds]of[[.05,0],[-.05,0],[0,.05],[0,-.05]])assert(klpq(pq.m+dm,pq.s+ds)>k0,'KL(p||q) minimum')}
+ // KL(q || p) has several local optima at x = 0.3; each fit is a stationary point and a local minimum.
+ {const P=app.viPost(.3),fits=[[-1.5,.6],[2,1],[0,1]].map(([m,s])=>app.viFitQP(.3,m,s));
+  for(const r of fits){const g=app.viKL(P,r.m,r.s);assert(Math.hypot(g.gm,g.gu)<1e-6,'stationary');for(const[dm,ds]of[[.02,0],[-.02,0],[0,.02],[0,-.02],[.02,.02],[-.02,.02]])assert(app.viKL(P,r.m+dm,r.s+ds).kl>r.kl,'local minimum')}
+  assert.strictEqual(fits.map(r=>[f2(r.m),f2(r.s),f3(r.kl)].join('/')).join(),'-1.11/0.48/0.846,1.24/0.47/0.537,0.20/1.12/0.604');
+  const pq=app.viFitPQ(.3),b0=app.viBound(.3,0,1),b1=app.viBound(.3,1.24,.47);assert.strictEqual([f2(pq.m),f2(pq.s),f3(pq.kl),f3(b0.lnpx),f3(b0.L),f3(b0.kl),f3(b1.L),f3(b1.kl)].join(),'0.25,1.27,0.671,-1.975,-2.640,0.665,-2.512,0.537');
+  assert.strictEqual([P.w[0],P.w[1],P.m[0],P.m[1],Math.sqrt(P.v)].map(f2).join(),'0.42,0.58,-1.14,1.26,0.45')}
+ // Mean field on the correlated Gaussian: KL never rises, each round shrinks m2 by rho^2, the limit is -ln(1 - rho^2)/2,
+ // and among diagonal Gaussians centred at 0 the variance 1 - rho^2 minimises KL(q || p) (scan).
+ for(const rho of[0,.3,.8,.95]){const mf=app.viMeanField(rho,400);for(let i=1;i<mf.kls.length;i++)assert(mf.kls[i]<=mf.kls[i-1]+1e-12,'KL monotone');for(let i=2;i<12;i+=2)if(rho)near(mf.path[i][1],rho*rho*mf.path[i-2][1],1e-12,'ratio');near(mf.kls[400],-.5*Math.log(1-rho*rho),1e-6,'limit '+rho);
+  const klv=v=>.5*(2*v/(1-rho*rho)-2+Math.log(1-rho*rho)-2*Math.log(v));let best=[9,0];for(let v=.01;v<=1.5;v+=1e-4){const k=klv(v);if(k<best[0])best=[k,v]}near(best[1],1-rho*rho,2e-4,'optimal variance '+rho)}
+ {const mf=app.viMeanField(.8,4);assert.strictEqual(mf.path.map(q=>q.map(f3).join('/')).join(),'-2.000/2.000,1.600/2.000,1.600/1.280,1.024/1.280,1.024/0.819');assert.strictEqual(mf.kls.slice(0,4).map(f2).join(),'20.51,2.51,1.79,1.33')}
+ // Unknown mean and precision: exact normal-gamma posterior against a 2-D grid; the VB fixed point satisfies 10.26-10.30
+ // with a_N = a0 + (N + 1)/2; it underestimates the spread of mu.
+ for(const N of[3,10,50]){const st=app.viGaussStats(app.viGaussData(N,42)),E=app.viExact(st),vb=app.viVB(st,40).q,p0={mu0:0,l0:.1,a0:.1,b0:.1};
+  let Z=0,Et=0,Em=0,Em2=0;const dm=Math.sqrt(E.b/(E.l*(E.a-1)))*80/1600,dt=(E.a/E.b+15*Math.sqrt(E.a)/E.b)/400;
+  const lpf=(mu,tau)=>{let lp=(p0.a0-1)*Math.log(tau)-p0.b0*tau+.5*Math.log(tau)-p0.l0*tau*(mu-p0.mu0)**2/2;for(const x of st.x)lp+=.5*Math.log(tau)-tau*(x-mu)**2/2;return lp},lp0=lpf(E.mu,(E.a-.5)/E.b);
+  for(let i=0;i<=1600;i++){const mu=E.mu-800*dm+i*dm;for(let j=1;j<=400;j++){const tau=j*dt,w=Math.exp(lpf(mu,tau)-lp0);Z+=w;Et+=w*tau;Em+=w*mu;Em2+=w*mu*mu}}
+  Et/=Z;Em/=Z;const sdm=Math.sqrt(Em2/Z-Em*Em);near(Et,E.a/E.b,2e-3*Et,'exact E[tau] '+N);near(Em,E.mu,1e-4,'exact mean '+N);// For N = 3 the marginal of mu is a Student t with 3.2 degrees of freedom; its variance converges too slowly on a finite grid.
+  if(N>3)near(sdm,Math.sqrt(E.b/(E.l*(E.a-1))),3e-3*sdm,'exact sd mu '+N);
+  const Etq=vb.a/vb.b,lam=(p0.l0+N)*Etq;near(vb.lam,lam,1e-9*lam,'10.27');near(vb.mu,(p0.l0*p0.mu0+N*st.xb)/(p0.l0+N),1e-12,'10.26');near(vb.a,p0.a0+(N+1)/2,0,'10.29');
+  let s=p0.l0*((vb.mu-p0.mu0)**2+1/vb.lam);for(const x of st.x)s+=(x-vb.mu)**2+1/vb.lam;near(vb.b,p0.b0+s/2,1e-9,'10.30');assert(1/Math.sqrt(vb.lam)<Math.sqrt(E.b/(E.l*(E.a-1))),'VB underestimates sd '+N)}
+ {const st=app.viGaussStats(app.viGaussData(10,42)),E=app.viExact(st),h=app.viVB(st,12).hist,s50=app.viGaussStats(app.viGaussData(50,42)),E50=app.viExact(s50),q50=app.viVB(s50,40).q;
+  assert.strictEqual([st.xb,h[1].mu,1/Math.sqrt(h[1].lam),h[2].a/h[2].b,h[4].a/h[4].b,h[8].a/h[8].b,1/Math.sqrt(h[8].lam),Math.sqrt(E.b/(E.l*(E.a-1)))].map(f3).join(),'1.297,1.284,0.091,3.968,3.744,3.724,0.163,0.182');
+  assert.strictEqual([1/Math.sqrt(q50.lam),Math.sqrt(E50.b/(E50.l*(E50.a-1)))].map(f3).join(),'0.078,0.080')}
+ assert.strictEqual(app.quizBank.vi.map(q=>q.correct).join(),'0,3,2,1,3');
 }
 // ---- Graphical models module.
 {
