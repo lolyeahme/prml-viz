@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -464,6 +464,43 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual([row(100),row(300),row(2000),ma(100),ma(1000)].join(),'-0.277/16,-0.277/16,-0.350/16,-2.497,-0.863');
   const curves=[.05,.2,.5].map(e=>{const Q=app.rlQLearn(42,.9,.2,e,.1,2000),C=app.rlCurve(Q,.9,.2);return[f3(C[200]),f3(Q.rets.slice(1900).reduce((a,b)=>a+b,0)/100),f3(C[100])].join('/')});assert.strictEqual(curves.join(),'-0.409/-0.548/-0.387,-0.358/-1.345/-0.380,-0.318/-3.528/0.005')}
  assert.strictEqual(app.quizBank.rl.map(q=>q.correct).join(),'1,2,0,1,2');
+}
+// ---- Diffusion model module (DDPM slides).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const B=app.DD_BETA,A=app.DD_ABAR,T=1000,f=(v,d)=>v.toFixed(d);
+ // Schedule (slide 41): beta linear from 1e-4 to 0.02 over T = 1000 steps; abar is the running product of 1 - beta.
+ near(B[1],1e-4,1e-15,'beta_1');near(B[T],.02,1e-15,'beta_T');for(let t=2;t<=T;t++)near(B[t]-B[t-1],(.02-1e-4)/999,1e-12,'linear');
+ {let p=1;for(let t=1;t<=T;t++){p*=1-B[t];near(A[t],p,1e-15,'abar')}}
+ // One-shot formula (slides 17-19): step-by-step simulation from a fixed x0 matches mean sqrt(abar) x0 and std sqrt(1 - abar).
+ for(const t of[2,10,200,1000]){const v=app.ddNoise1d(42,t),m=v.length;let s=0,q=0;for(const x of v){s+=x;q+=x*x}const mu=s/m,sd=Math.sqrt(q/m-mu*mu),tsd=Math.sqrt(1-A[t]);
+  near(mu,0,4*tsd/Math.sqrt(m),'noise mean t='+t);near(sd,tsd,4*tsd/Math.sqrt(2*m),'noise std t='+t)}
+ // Slide 20: the wrong merge of two steps gives sqrt(alpha_2 (1 - alpha_1)) + sqrt(1 - alpha_2); the right variance is 1 - alpha_1 alpha_2.
+ {const a1=1-B[1],a2=1-B[2];near(app.ddWrongStd(2),Math.sqrt(a2*(1-a1))+Math.sqrt(1-a2),1e-12,'wrong merge');near(1-A[2],1-a1*a2,1e-12,'right merge')}
+ // Forward chain: starts at the data, ends with per-coordinate mean near 0 and variance near 1.
+ {const F=app.ddForward(42),n=F.n,D=F.D;D.forEach((d,i)=>{near(F.X[2*i],d.x[0],1e-6,'x0');near(F.X[2*i+1],d.x[1],1e-6,'x0')});let s=0,q=0;for(let j=0;j<2*n;j++){const x=F.X[T*n*2+j];s+=x;q+=x*x}near(s/(2*n),0,.15,'x_T mean');near(q/(2*n),1,.15,'x_T var')}
+ // Posterior (slides 21-24): matches the product of q(x_t | x_{t-1}) and q(x_{t-1} | x_0) computed directly; the noise form (slide 29) agrees.
+ for(const t of[2,5,50,200,999])for(const [x0,e] of[[.5,1],[-.3,-1.7],[.9,.2]]){const a=1-B[t],xt=Math.sqrt(A[t])*x0+Math.sqrt(1-A[t])*e,P=app.ddPost(t,xt,x0),prec=a/B[t]+1/(1-A[t-1]),mu=(Math.sqrt(a)*xt/B[t]+Math.sqrt(A[t-1])*x0/(1-A[t-1]))/prec;
+  near(P.v,1/prec,1e-12*P.v+1e-18,'beta tilde');near(P.mu,mu,1e-9,'mu tilde');near(P.mu,(xt-B[t]/Math.sqrt(1-A[t])*e)/Math.sqrt(a),1e-9,'mu tilde in eps')}
+ {const P=app.ddPost(1,.51,.5);assert(P.v===0,'t = 1 variance');near(P.mu,.5,1e-12,'t = 1 mean')}
+ // Ideal network: E[x0 | x_t] agrees with importance sampling from the mixture.
+ {const r=(()=>{let x=7;return()=>(x=(x*48271)%2147483647)/2147483647})(),nrm=()=>Math.sqrt(-2*Math.log(r()))*Math.cos(2*Math.PI*r());
+  for(const [x,t] of[[[.6,-.2],200],[[-1,.8],100]]){const sa=Math.sqrt(A[t]),v=1-A[t];let W=0,m0=0,m1=0;for(let i=0;i<200000;i++){const k=Math.floor(r()*40),mu=app.DD_MU[k],z=[mu[0]+.05*nrm(),mu[1]+.05*nrm()],w=Math.exp(-((x[0]-sa*z[0])**2+(x[1]-sa*z[1])**2)/(2*v));W+=w;m0+=w*z[0];m1+=w*z[1]}
+   const m=app.ddPostMean(x,t);near(m[0],m0/W,.01,'posterior mean x');near(m[1],m1/W,.01,'posterior mean y')}}
+ // Training view: the ideal loss falls with t and is 0 at t = T; lesson numbers.
+ {const rows=[1,10,200,1000].map(t=>app.ddTrain(42,t)),e0=rows[0].P.reduce((s,q)=>s+q.e[0]**2+q.e[1]**2,0)/rows[0].P.length;for(let i=1;i<4;i++)assert(rows[i].loss<rows[i-1].loss,'loss falls');
+  assert.strictEqual(rows.map(R=>f(R.loss,3)+'/'+f(R.err,3)).join()+','+f(e0,3),'1.886/0.012,1.481/0.047,0.582/0.503,0.000/0.596,1.942')}
+ // Reverse sampling (slides 32, 42) with the ideal network: lesson numbers for lambda = 1, 0, 0.5, 1.5.
+ {const row=lam=>{const S=app.ddSample(42,lam),c=new Set();for(let i=0;i<S.n;i++)c.add(app.ddNearest([S.X[2*i],S.X[2*i+1]]).k);return f(app.ddSpread(S.X,S.n,0),3)+'/'+c.size};
+  assert.strictEqual([1,0,.5,1.5].map(row).join(),'0.059/40,0.035/2,0.040/38,0.078/40');
+  const D=app.ddData(42),X=new Float32Array(D.length*2);D.forEach((d,i)=>{X[2*i]=d.x[0];X[2*i+1]=d.x[1]});assert.strictEqual(f(app.ddSpread(X,D.length,0),3),'0.062')}
+ // Other lesson numbers: schedule, the one-shot example, the wrong merge and the posterior example.
+ assert.strictEqual([f(B[200],4),f(A[200],3),f(Math.sqrt(A[200]),2),f(Math.sqrt(1-A[200]),2),f(Math.sqrt(A[T]),4),f(A[T],5)].join(),'0.0041,0.659,0.81,0.58,0.0064,0.00004');
+ {const v=app.ddNoise1d(42,200);let s=0,q=0;for(const x of v){s+=x;q+=x*x}const mu=s/v.length;assert.strictEqual([f(Math.sqrt(A[200])*.5,3),f(Math.sqrt(1-A[200]),3),f(Math.sqrt(A[200])*.5+mu,3),f(Math.sqrt(q/v.length-mu*mu),3),f(app.ddWrongStd(200),2)].join(),'0.406,0.584,0.398,0.577,7.72')}
+ assert.strictEqual([(1-A[2]).toExponential(2),(app.ddWrongStd(2)**2).toExponential(2)].join(),'2.20e-4,4.39e-4');
+ {const xt=Math.sqrt(A[5])*.5+Math.sqrt(1-A[5]),P=app.ddPost(5,xt,.5),P2=app.ddPost(200,Math.sqrt(A[200])*.5+Math.sqrt(1-A[200]),.5);
+  assert.strictEqual([f(xt,3),f(Math.sqrt(1-A[4]),3),f(Math.sqrt(B[5]/(1-B[5])),3),f(P.ct,3),f(P.c0,3),f(P.mu,3),f(Math.sqrt(P.v),3),f(P.v/B[5],2),f(P2.c0,3),f(P2.v/B[200],2)].join(),'0.526,0.023,0.013,0.743,0.257,0.520,0.012,0.74,0.010,0.99')}
+ assert.strictEqual(app.quizBank.ddpm.map(q=>q.correct).join(),'2,1,0,3,1');
 }
 // ---- Graphical models module.
 {
