@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -191,6 +191,32 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const big=app.nnRun({...base,M:10,rate:1},42);assert.deepStrictEqual(Object.keys(app.quizBank.nn[1].setup),['logiter']);assert.strictEqual(big.diverged,9);
  for(let M=1;M<=10;M++)for(let init=1;init<=5;init++)assert(!app.nnRun({...base,M,init},42).diverged,'default rate is stable');
  assert.strictEqual(app.quizBank.nn.map(q=>q.correct).join(),'1,3,0,2,1');
+}
+// Gaussian mixtures and EM: engine-independent exp, E and M steps against closed forms, monotone log-likelihood, lesson numbers, singularity.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ for(let i=0;i<=3000;i++){const x=-740*i/3000-(i%7)*1e-3,e=Math.exp(x);assert(Math.abs(app.gmmExpNeg(x)-e)<=4.5e-16*e,'gmmExpNeg '+x)}assert.strictEqual(app.gmmExpNeg(-800),0);assert.strictEqual(app.gmmExpNeg(0),1);
+ const base=app.defaults.gmm,truth=app.gmmTrue(base),def=app.gmmRun(base,42),data=def.data,N=data.length,xs=data.map(q=>q.x),mean=xs.reduce((a,b)=>a+b,0)/N,sd=Math.sqrt(xs.reduce((a,b)=>a+(b-mean)**2,0)/N);
+ assert.strictEqual(N,200);assert.strictEqual(data.filter(q=>q.z===0).length,120);near(mean,11.7103,5e-5,'mean');near(sd,2.2329,5e-5,'sd');near(Math.max(...xs),17.4826,5e-5,'max');
+ const comp=(m,k,x)=>m.pi[k]*Math.exp(-.5*((x-m.mu[k])/m.s[k])**2)/(Math.sqrt(2*Math.PI)*m.s[k]);
+ near(comp(truth,0,12)/truth.pi[0],.05399,5e-6,'N1(12)');near(comp(truth,1,12)/truth.pi[1],.10934,5e-6,'N2(12)');near(comp(truth,0,12),.03239,5e-6,'w1');near(comp(truth,1,12),.04374,5e-6,'w2');near(app.gmmDensity(truth,12),.07613,5e-6,'p(12)');near(app.gmmResp(truth,12)[0],.4255,5e-5,'gamma1(12)');
+ let lo=10,hi=14;for(let i=0;i<60;i++){const m=(lo+hi)/2;app.gmmResp(truth,m)[0]>.5?lo=m:hi=m}near(lo,11.895,5e-4,'boundary');
+ for(let x=4;x<=24;x+=.25){const g=app.gmmResp(truth,x),a=comp(truth,0,x),b=comp(truth,1,x);near(g[0]+g[1],1,1e-15,'resp sum');if(a+b>1e-300)near(g[0],a/(a+b),1e-12,'resp formula');near(app.gmmDensity(truth,x),a+b,1e-15+1e-13*(a+b),'density')}
+ // M step equals the weighted closed forms (PRML 9.17, 9.19, 9.22).
+ for(const k of [0,3,20]){const m=def.models[k],nx=def.models[k+1],G=data.map(q=>app.gmmResp(m,q.x));for(let j=0;j<2;j++){const Nk=G.reduce((a,g)=>a+g[j],0),mu=G.reduce((a,g,n)=>a+g[j]*data[n].x,0)/Nk,v=G.reduce((a,g,n)=>a+g[j]*(data[n].x-mu)**2,0)/Nk;near(nx.mu[j],mu,1e-12,'mu');near(nx.s[j],Math.sqrt(v),1e-12,'sigma');near(nx.pi[j],Nk/N,1e-14,'pi');near(nx.Nk[j],Nk,1e-10,'Nk')}near(nx.pi[0]+nx.pi[1],1,1e-14,'pi sum');near(def.ll[k],data.reduce((a,q)=>a+Math.log(comp(m,0,q.x)+comp(m,1,q.x)),0),1e-9,'loglik')}
+ const hand=[9,10,13,15].map(x=>({x})),m0={pi:[.5,.5],mu:[9,15],s:[2,2]},m1=app.gmmStep(m0,hand);
+ assert.strictEqual(hand.map(q=>app.gmmResp(m0,q.x)[0].toFixed(4)).join(),'0.9890,0.9526,0.1824,0.0110');near(m1.Nk[0],2.135,5e-4,'hand N1');near(m1.pi[0],.5337,5e-5,'hand pi1');near(m1.mu[0],9.819,5e-4,'hand mu1');near(m1.mu[1],13.961,5e-4,'hand mu2');near(m1.s[0],1.152,5e-4,'hand s1');near(m1.s[1],1.233,5e-4,'hand s2');near(app.gmmLogLik(m0,hand),-9.574,5e-4,'hand ll0');near(app.gmmLogLik(m1,hand),-8.043,5e-4,'hand ll1');
+ assert.strictEqual([0,1,2,3,5,10,20,35,50].map(k=>def.ll[k].toFixed(2)).join(),'-616.73,-442.71,-441.99,-441.21,-438.70,-420.06,-416.69,-416.61,-416.60');
+ const fin=def.models[50];assert.strictEqual([...fin.pi,...fin.mu,...fin.s].map(v=>v.toFixed(3)).join(),'0.568,0.432,10.086,13.845,0.919,1.551');assert.strictEqual(def.models[0].mu.map(v=>v.toFixed(2)).join(),'14.04,15.56');
+ for(let init=0;init<=20;init++){const r=app.gmmRun({...base,init},42);for(let k=1;k<=50;k++)assert(r.ll[k]>=r.ll[k-1]-1e-9,'monotone init '+init);if(init)near(r.ll[50],-416.60,.025,'converges init '+init)}
+ const sym=app.gmmRun({...base,init:0},42);sym.models.forEach(m=>{near(m.mu[0],m.mu[1],1e-12,'sym mu');near(m.mu[0],11.7103,5e-5,'sym mean')});sym.ll.forEach(v=>near(v,-444.45,5e-3,'sym ll'));
+ assert.strictEqual([3,4,6,7].map(i=>app.gmmRun({...base,init:i},42).ll[2]<-440).join(),'true,true,true,true');near(app.gmmBest(base,42),-416.60,5e-3,'best');
+ // Singularity: a component collapsed on the largest reading gains ln 10 per decade of s.
+ const spike=ls=>app.gmmLogLik(app.gmmSpike(data,10**ls),data);assert.strictEqual([0,-1,-2,-4,-8,-12,-15,-16,-20].map(v=>spike(v).toFixed(3)).join(),'-444.614,-443.979,-441.962,-437.387,-428.177,-418.967,-412.059,-409.757,-400.546');
+ near(spike(-19)-spike(-20),-Math.LN10,1e-9,'slope');const cross=app.gmmCrossing(data,app.gmmBest(base,42));near(cross,-13.03,.01,'crossing');near(spike(cross),app.gmmBest(base,42),1e-6,'crossing value');
+ // EM stays finite with the sigma floor across the parameter ranges.
+ for(const d of [0,1.5,6])for(const pi1 of [.1,.9])for(const s2 of [.5,3])for(const n of [20,400])for(const init of [0,1,2]){const r=app.gmmRun({...base,d,pi1,s2,n,init},42);r.models.forEach(m=>{assert(m.s.every(v=>v>=app.GMM_SMIN&&isFinite(v))&&m.mu.every(isFinite)&&m.pi.every(isFinite),'finite EM')});for(let k=1;k<=50;k++)assert(r.ll[k]>=r.ll[k-1]-1e-7*Math.abs(r.ll[k]),'monotone sweep '+[d,pi1,s2,n,init])}
+ assert.strictEqual(app.quizBank.gmm.map(q=>q.correct).join(),'2,0,1,3,0');assert.strictEqual(app.quizBank.gmm.map(q=>JSON.stringify(q.setup)).join('|'),'{"iter":0}|{"x0":12}|{"iter":0}|{"iter":50}|{"logsig":0}');
 }
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
