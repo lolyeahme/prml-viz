@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -159,6 +159,38 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const q3=app.quizBank.descent[3].setup,slow=app.descentRun(q3,42),fast=app.descentRun({...q3,xbar:0},42);assert(app.descentExcess(app.descentHessian(0),fast.w)<.1*app.descentExcess(app.descentHessian(2),slow.w),'centering speeds up');
  // Standardized centered readings give H = I: one step with eta = 1 reaches the optimum.
  {const H=[[1,0],[0,1]],d=[-2,-3],w=[-1-(H[0][0]*d[0]),-1-(H[1][1]*d[1])];near(w[0],1,0,'one step');near(w[1],2,0,'one step')}
+}
+// Neural network module: backpropagation equals finite differences, training loop equals the reference update, symmetries, lesson numbers.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const base=app.defaults.nn,norm=a=>Math.hypot(...a);
+ for(const M of [1,2,3,6,10])for(const init of [1,7])for(const seed of [42,139]){
+  const run=app.nnRun({...base,M,init},seed),pts=run.data.train;
+  for(const k of [0,10,1000]){const net=app.nnAt(run,k).net,bp=app.nnBackprop(net,pts),g=app.nnFlat(bp.g);near(bp.E,app.nnLoss(net,pts),1e-14,'E');
+   const c=app.nnNumGrad(net,pts,1e-5,true);assert(norm(c.map((x,i)=>x-g[i]))<=1e-7*norm(g)+1e-12,'central difference matches backprop');
+   // Truncation error: forward difference shrinks like eps, central like eps^2.
+   const rf=e=>norm(app.nnNumGrad(net,pts,e,false).map((x,i)=>x-g[i])),rc=e=>norm(app.nnNumGrad(net,pts,e,true).map((x,i)=>x-g[i]));if(norm(g)>1e-3){near(Math.log10(rf(1e-2)/rf(1e-3)),1,.2,'forward O(eps)');near(Math.log10(rc(1e-2)/rc(1e-3)),2,.2,'central O(eps^2)')}
+   // Sign flip of any hidden unit and swapping two units leave y(x) unchanged.
+   for(let j=0;j<M;j++){const fl=app.nnFlip(net,j);for(const x of [0,.3,.77,1])near(app.nnPredict(fl,x),app.nnPredict(net,x),1e-14,'flip')}
+   if(M>1){const sw=app.nnCopy(net);for(const key of ['w','b','v'])[sw[key][0],sw[key][1]]=[sw[key][1],sw[key][0]];for(const x of [0,.5,1])near(app.nnPredict(sw,x),app.nnPredict(net,x),1e-14,'swap')}}
+  // The unrolled training loop performs exactly w <- w - eta * grad E.
+  if(init===1&&seed===42){let net=app.nnInit(M,init);for(let k=1;k<=100;k++){const {g}=app.nnBackprop(net,pts);net={w:net.w.map((w,j)=>w-base.rate*g.w[j]),b:net.b.map((b,j)=>b-base.rate*g.b[j]),v:net.v.map((v,j)=>v-base.rate*g.v[j]),c:net.c-base.rate*g.c}}
+   const s=app.nnAt(run,100).net;near(norm(app.nnFlat(s).map((x,i)=>x-app.nnFlat(net)[i])),0,1e-12,'training loop')}
+  assert(!run.diverged,'eta = 0.3 does not diverge');assert(app.nnAt(run,10000).train<app.nnAt(run,10).train);
+ }
+ assert.strictEqual(app.NN_KS[0],1);assert.strictEqual(app.NN_KS[80],10000);assert.strictEqual(app.nnK({logiter:3}),1000);assert.strictEqual(app.nnK({logiter:1.15}),14);
+ for(let i=0;i<=6000;i++){const x=-31+i*.01033;assert(Math.abs(app.nnTanh(x)-Math.tanh(x))<=2e-15*Math.max(1e-300,Math.abs(Math.tanh(x)))+1e-300,'nnTanh accuracy');assert.strictEqual(app.nnTanh(-x),-app.nnTanh(x))}assert.strictEqual(app.nnSymmetry(2),8);assert.strictEqual(app.nnSymmetry(3),48);assert.strictEqual(app.nnSymmetry(10),3715891200);
+ // Lesson examples.
+ near(app.nnPredict({w:[4,6],b:[-2,-1],v:[1,.5],c:-.2},.5),.282,5e-4,'two-unit example');near(Math.tanh(2),.964,5e-4,'tanh 2');
+ {const n={w:[2],b:[-.5],v:[1.5],c:0},pts=[{x:.5,y:1}],bp=app.nnBackprop(n,pts);near(Math.tanh(.5),.462,5e-4,'z');near(1.5*Math.tanh(.5),.693,5e-4,'y');near(bp.g.c,-.307,5e-4,'delta_k');near(bp.g.b[0],-.362,5e-4,'delta_j');near(bp.g.w[0],-.181,5e-4,'dE/dw');near(bp.g.v[0],-.142,5e-4,'dE/dv');
+  const c=app.nnNumGrad(n,pts,.01,true)[0],f=app.nnNumGrad(n,pts,.01,false)[0];near(c,-.18098,5e-6,'central');near(Math.abs(c-bp.g.w[0]),7e-6,1e-6,'central error');near(f,-.1788,5e-5,'forward');near(Math.abs(f-bp.g.w[0]),2e-3,3e-4,'forward error')}
+ const def=app.nnRun(base,42),at=k=>app.nnAt(def,k);near(at(0).train,.483,5e-4,'MSE 0');near(at(10).train,.156,5e-4,'MSE 10');near(at(100).train,.107,5e-4,'MSE 100');near(at(1000).train,.055,5e-4,'MSE 1000');near(at(1000).train/at(100).train,.5,.05,'about half');
+ let best=null;for(const [k,s] of def.snaps)if(k>0&&(!best||s.valid<best[1].valid))best=[k,s];assert.strictEqual(best[0],1413);near(best[1].valid,.070,5e-4,'best valid');near(best[1].train,.037,5e-4,'train at best');near(at(10000).train,.014,5e-4,'train 10000');near(at(10000).valid,.165,5e-4,'valid 10000');
+ const m1=app.nnAt(app.nnRun({...base,M:1},42),10000);assert(m1.train>.09&&m1.valid>.13,'M = 1 underfits');
+ const m2=[1,2,3,4,5].map(init=>app.nnAt(app.nnRun({...base,M:2,init},42),10000));assert.strictEqual(m2.map(s=>s.train.toFixed(3)).join(),'0.043,0.043,0.043,0.043,0.038');assert.strictEqual(m2.map(s=>s.valid.toFixed(3)).join(),'0.147,0.144,0.096,0.096,0.190');near(Math.min(...m2.map(s=>s.valid)),.096,5e-4,'M2 valid min');near(Math.max(...m2.map(s=>s.valid)),.190,5e-4,'M2 valid max');
+ const big=app.nnRun({...base,M:10,rate:1},42);assert.deepStrictEqual(Object.keys(app.quizBank.nn[1].setup),['logiter']);assert.strictEqual(big.diverged,9);
+ for(let M=1;M<=10;M++)for(let init=1;init<=5;init++)assert(!app.nnRun({...base,M,init},42).diverged,'default rate is stable');
+ assert.strictEqual(app.quizBank.nn.map(q=>q.correct).join(),'1,3,0,2,1');
 }
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));

@@ -18,10 +18,11 @@ src/app.js 是现有稳定脚本的原样提取。此次未重构业务逻辑，
 | assemblyConnections、assemblyHTML | 机器人场景和扩展联想 |
 | tex、rich、mathErrors | KaTeX 渲染、富文本数学转换、渲染错误收集 |
 | defaults、state、controlSpecs、presetBank | 默认值、页面状态、参数控件、预设 |
-| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot、descentPlot、pcaPlot | 坐标变换、图内公式及六个模块绘图 |
+| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot、descentPlot、pcaPlot、nnPlot | 坐标变换、图内公式及七个模块绘图 |
 | classTheory、classData、logisticFit、crossEntropy、normCdf | 二分类模块：理论后验与判定边界、合成数据、带 L2 的牛顿法拟合、稳定的交叉熵、正态分布函数 |
 | descentData、descentHessian、descentGeometry、descentRun、descentExcess | 梯度下降模块：标定数据、解析 Hessian 与特征分解、批量/随机/mini-batch 迭代、二次型误差 |
 | pcaData、pcaStats、pcaProject、pcaWhiten | PCA 模块：二维高斯定位误差样本、1/N 协方差与特征分解、沿任意方向的投影与重建误差、白化 |
+| nnInit、nnPredict、nnLoss、nnBackprop、nnNumGrad、nnRun、nnFlip、nnTanh | 单隐层网络模块：初值、前向、误差、反向传播、有限差分梯度、带快照的批量梯度下降、隐单元取反、与引擎无关的 tanh |
 | selectStep、setupExperiment、updateExperiment | 教学步骤切换、题目实验条件、参数变化后的更新 |
 | showRecords | 按需打开贝叶斯更新记录或回归比较 |
 | globalThis.PRML | 供离线检查访问的计算函数与状态 |
@@ -97,6 +98,14 @@ descentRun 每步用 B 个样本的平均梯度更新（B = 20 即批量梯度�
 ## 主成分分析
 
 样本为零均值二维高斯（sx、sy 单位 mm，相关系数 rho），种子偏移 404。协方差 S 按 PRML 12.3 用 1/N。pcaProject 沿 u = (cos θ, sin θ) 投影：z_n = uᵀ(x_n - x̄)，重建 x̄ + z_n u，返回投影方差 uᵀSu 和平均重建误差 J，二者之和恒为 tr S。第 4 步把 y 换成 k·y（logk 滑块，k = 10^logk），在数值坐标下重新做特征分解；相关系数 r 不随 k 变化，二维标准化后的特征值为 1 ± |r|。第 5 步白化 y_n = L^{-1/2}Uᵀ(x_n - x̄)，样本协方差为单位阵，|y|² 等于马氏距离；虚线圆 |y|² = -2 ln 0.05 ≈ 5.99。
+
+## 单隐层神经网络
+
+网络 y = Σ_j v_j tanh(w_j x + b_j) + c，一维输入 x ∈ [0, 1]，数据为回归模块的带噪声正弦（regressionData）。误差 E = (1/2N) Σ (y - t)²，读数 MSE = 2E。初值：w_j ~ N(0, 4²)，b_j = -w_j c_j（c_j ~ U(0,1)，让 tanh 台阶落在数据范围内），v_j ~ N(0, 1/M)，c = 0；“初值编号”决定种子。nnRun 用学习率 η 做 10000 次批量梯度下降，在滑块能取到的迭代次数（10^(0.05 i) 取整，i = 0…80）处保存权重与训练/验证 MSE，并按参数缓存，拖动迭代次数滑块不会重新训练。任一参数绝对值超过 1e6 判为发散。训练循环展开了 nnBackprop 的同一组公式，smoke 测试逐位比较两者。
+
+跨浏览器一致性：Math.log、Math.cos、Math.tanh 在不同 JS 引擎间可能相差 1 ulp。实测 Node 22 与 Chromium 生成的样本和初值就有 1 ulp 差别，M = 2 时训练几千次后停在不同的局部极小。因此 nnRun 把样本与初值舍入到 1e-9，训练和绘图用 nnTanh（只用加减乘除和 Math.round 的 expm1 多项式，误差约 3 ulp）。tests/browser.cjs 在 Chromium 中重算课文第 5 步的数值，与 Node 中的结果比对。
+
+第 3 步沿 |∂E/∂w_j| 最大的第一层权重画误差切片，并对全部 3M + 1 个参数比较反向传播与前向/中心差分（相对误差用向量范数）。第 5 步同时训练初值编号 init…init+4 的五个网络。
 
 ## 随机性与状态
 

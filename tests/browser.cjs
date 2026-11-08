@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -86,6 +86,9 @@ function inspect() {
   const readoutMath = await page.$eval('#readouts', e => [...e.querySelectorAll('annotation')].map(a => a.textContent));
   assert(readoutMath.some(t => t.includes('m_{12}')), 'posterior mean readout uses m_{12}: ' + readoutMath.join(' ; '));
   assert(readoutMath.some(t => t.includes('v_{12}')), 'posterior std readout uses v_{12}: ' + readoutMath.join(' ; '));
+  // Neural network: long training runs in the browser reproduce the numbers that tests/smoke.cjs checks in Node (lesson 5 example).
+  const nnNums = await page.evaluate(() => { const b = PRML.defaults.nn, r = PRML.nnRun(b, 42), m2 = [1, 2, 3, 4, 5].map(i => PRML.nnAt(PRML.nnRun({ ...b, M: 2, init: i }, 42), 10000)); return { d: [10, 1000, 10000].map(k => PRML.nnAt(r, k).train.toFixed(3)).join(), t: m2.map(s => s.train.toFixed(3)).join(), v: m2.map(s => s.valid.toFixed(3)).join() }; });
+  assert.deepStrictEqual(nnNums, { d: '0.156,0.055,0.014', t: '0.043,0.043,0.043,0.043,0.038', v: '0.147,0.144,0.096,0.096,0.190' }, 'neural network numbers match Node');
   // Equal-scale Gaussian chart: both axes share one tick spacing, and the y axis shows a usable scale.
   for (const [vw, step] of [[1440, 0], [1440, 3], [390, 0], [390, 3]]) {
     await page.setViewportSize({ width: vw, height: vw > 500 ? 900 : 844 });
