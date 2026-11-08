@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -390,6 +390,48 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const gA=(k,v)=>{const L=D.filter(q=>q.a[k]===v),R=D.filter(q=>q.a[k]!==v);return(L.length*gini(L)+R.length*gini(R))/D.length};
   assert.strictEqual([gA(0,1),gA(0,2),gA(0,3),gA(1,1),gA(2,1),gA(3,1),gA(3,2),gA(3,3)].map(v=>v.toFixed(2)).join(),'0.44,0.48,0.44,0.32,0.27,0.36,0.47,0.32')}
  assert.strictEqual(app.quizBank.ens.map(q=>q.correct).join(),'1,2,3,0,2');
+}
+// ---- Learning theory module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f3=v=>v.toFixed(3);
+ // A fixed classifier: running error rates are binomial frequencies; the pooled mean is within 4 standard errors of 0.2; Hoeffding's
+ // band leaves at most a fraction delta (plus sampling slack) of the 200 runs outside, at every checked l and delta.
+ {const R=app.ltRuns(42,200,2000);R.forEach(a=>[9,99,1999].forEach(i=>near(a[i]*(i+1),Math.round(a[i]*(i+1)),1e-9,'counts')));
+  near(R.reduce((s,a)=>s+a[1999],0)/200,.2,4*Math.sqrt(.16/400000),'pooled mean');
+  for(const d of[.01,.05,.2,.5])for(const l of[10,50,200,1000,2000]){const e=app.ltHoeff(l,d),out=R.filter(a=>Math.abs(a[l-1]-.2)>=e).length/200;assert(out<=d+3*Math.sqrt(d/200),'Hoeffding '+d+' '+l)}
+  near(app.ltHoeff(200,.05),Math.sqrt(Math.log(40)/400),1e-15,'band');assert(app.ltHoeff(200,.05,100)>app.ltHoeff(200,.05),'union widens');
+  const e=app.ltHoeff(200,.05);assert.strictEqual([e,R.filter(a=>Math.abs(a[199]-.2)>=e).length,Math.ceil(Math.log(40)/(2*.05*.05))].map(String).join(),e+',0,738')}
+ // Guessing models: the mean training error is 1/2; with N = 100 and 1000 the best one stays above 1/2 - eps_N; lesson numbers.
+ {const G=app.ltGuessers(42,2000,200);near(G.reduce((a,b)=>a+b,0)/2000,.5,4*Math.sqrt(.25/400000),'mean 1/2');
+  const best=(N,l)=>Math.min(...app.ltGuessers(42,N,l));for(const N of[1,10,100,1000])assert(best(N,200)>=.5-app.ltHoeff(200,.05,N),'union bound '+N);
+  assert.strictEqual([best(100,200),best(1000,200),best(100,50),best(100,2000),app.ltHoeff(200,.05),app.ltHoeff(200,.05,100),app.ltHoeff(200,.05,1000)].map(f3).join(),'0.405,0.375,0.320,0.466,0.096,0.144,0.163')}
+ // Linear separability against an independent test: two point sets can be split by a line iff their convex hulls are disjoint, and for
+ // these small sets the hulls meet iff a point of one set lies in a triangle, on a segment, or at a point of the other, or two segments cross.
+ {const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]),onSeg=(p,a,b)=>Math.abs(cr(a,b,p))<1e-12&&Math.min(a[0],b[0])-1e-12<=p[0]&&p[0]<=Math.max(a[0],b[0])+1e-12&&Math.min(a[1],b[1])-1e-12<=p[1]&&p[1]<=Math.max(a[1],b[1])+1e-12;
+  const inTri=(p,a,b,c)=>{const d1=cr(a,b,p),d2=cr(b,c,p),d3=cr(c,a,p);return!((d1<-1e-12||d2<-1e-12||d3<-1e-12)&&(d1>1e-12||d2>1e-12||d3>1e-12))};
+  const inHull=(p,S)=>S.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-12)||S.some((a,i)=>S.some((b,j)=>j>i&&onSeg(p,a,b)))||S.some((a,i)=>S.some((b,j)=>j>i&&S.some((c,k)=>k>j&&Math.abs(cr(a,b,c))>1e-12&&inTri(p,a,b,c))));
+  const segX=(a,b,c,d)=>{const d1=cr(c,d,a),d2=cr(c,d,b),d3=cr(a,b,c),d4=cr(a,b,d);return(d1*d2<0&&d3*d4<0)||onSeg(a,c,d)||onSeg(b,c,d)||onSeg(c,a,b)||onSeg(d,a,b)};
+  const meet=(P,Q)=>P.some(p=>inHull(p,Q))||Q.some(q=>inHull(q,P))||P.some((a,i)=>P.some((b,j)=>j>i&&Q.some((c,k)=>Q.some((d,m)=>m>k&&segX(a,b,c,d)))));
+  const counts=[];for(const lay of[0,1])for(let n=1;n<=5;n++){const D=app.ltDichotomies(n,lay);D.all.forEach(o=>{const P=D.pts.filter((_,i)=>o.lab[i]),Q=D.pts.filter((_,i)=>!o.lab[i]);assert.strictEqual(o.ok,!P.length||!Q.length||!meet(P,Q),'separable '+n+' '+lay);
+    if(o.ok&&o.w)D.pts.forEach((q,i)=>assert((o.w[0]*q[0]+o.w[1]*q[1]-o.c)*(o.lab[i]?1:-1)>0,'line separates'))});counts.push(D.count)}
+  assert.strictEqual(counts.join(),'2,4,8,14,22,2,4,6,14,18');for(let n=1;n<=5;n++)assert.strictEqual(app.ltDichotomies(n,0).count,n*n-n+2,'general position')}
+ // Growth functions: Cover's count for VC dimension 3 is l^2 - l + 2; Cover <= Sauer <= 2^l, equal to 2^l up to l = h; ln Sauer <= h(ln(l/h) + 1) for l > h.
+ for(let hh=2;hh<=10;hh++)for(let l=1;l<=60;l++){const c=app.ltCover(l,hh),s=app.ltSauer(l,hh);if(hh===3)assert.strictEqual(c,l*l-l+2);assert(c<=s+1e-6&&s<=2**l+1e-6,'order');if(l<=hh)assert.strictEqual(c,2**l);else assert(Math.log(s)<=app.ltLogBound(l,hh)+1e-12,'Sauer bound')}
+ assert.strictEqual([app.ltChoose(39,2),app.ltCover(40,3),Math.log(app.ltCover(40,3)),app.ltLogBound(40,3)].map(v=>v.toFixed(2)).join(),'741.00,1562.00,7.35,10.77');
+ // The PAC sample size of the slides: the fixed point satisfies the equation; the bound values printed on slide 127; N for d = 3, 4, 5.
+ {const g=(N,d)=>800*Math.log(4*(Math.pow(2*N,d)+1)/.1);for(const d of[3,4,5]){const N=app.ltPacN(d,.1,.1);near(g(N,d),N,1e-6,'fixed point')}
+  assert.strictEqual([1000,10000,20000,30000].map(N=>g(N,3).toFixed(0)).join(),'21193,26719,28383,29356');assert.strictEqual([3,4,5].map(d=>app.ltPacN(d,.1,.1).toFixed(0)).join(),'29299,38997,48915')}
+ // At most k change points: k + 1 points are shattered and k + 2 are not (VC dimension k + 1); the dynamic programme matches brute force
+ // over all labellings of 10 points; the predictor reproduces its labels; training error never rises with k; the bound formula.
+ {const changes=b=>b.reduce((s,v,i)=>s+(i&&v!==b[i-1]?1:0),0),labs=n=>Array.from({length:1<<n},(_,m)=>Array.from({length:n},(_,i)=>m>>i&1));
+  for(let k=0;k<=5;k++){assert(labs(k+1).every(b=>changes(b)<=k),'shatter '+k);assert(labs(k+2).some(b=>changes(b)>k),'not shatter '+k)}
+  for(const seed of[1,2,3]){const d=app.ltLineData(seed,10,3301);for(let k=0;k<=4;k++){const M=app.ltErm(d,k),bf=Math.min(...labs(10).filter(b=>changes(b)<=k).map(b=>b.reduce((s,v,i)=>s+((v?1:-1)!==d[i].t?1:0),0)));near(M.err*10,bf,1e-12,'ERM '+seed+' '+k);d.forEach((q,i)=>assert.strictEqual(app.ltPredict(M,q.x),M.lab[i]))}}
+  const v=app.ltVapnik(.1,5,2000,.05),E=4*(5*(Math.log(800)+1)-Math.log(.0125))/2000;near(v.E,E,1e-15,'E');near(v.bound,.1+E/2*(1+Math.sqrt(1+.4/E)),1e-15,'bound');
+  for(const l of[200,2000]){const S=app.ltSrm(42,l,.05);for(let k=1;k<S.length;k++)assert(S[k].train<=S[k-1].train+1e-15,'train monotone');S.forEach(o=>assert(o.bound>o.train,'bound above'))}
+  const pick=(l,key)=>{const S=app.ltSrm(42,l,.05);return S.reduce((a,b)=>b[key]<a[key]?b:a)},S2=app.ltSrm(42,200,.05);
+  assert.strictEqual([pick(200,'bound').k,f3(pick(200,'bound').bound),pick(200,'test').k,f3(pick(200,'test').test),f3(S2[16].train),f3(S2[16].test),S2.findIndex(o=>o.bound>1),pick(2000,'bound').k,f3(pick(2000,'bound').bound),pick(2000,'test').k].join(),'3,0.713,4,0.116,0.035,0.141,7,4,0.236,4')}
+ assert.strictEqual(app.quizBank.lt.map(q=>q.correct).join(),'2,1,3,1,3');
 }
 // ---- Graphical models module.
 {
