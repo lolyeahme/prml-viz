@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -47,6 +47,7 @@ function inspect() {
     if (b.left < a.left - 1 || b.right > a.right + 1 || b.top < a.top - 1 || b.bottom > a.bottom + 1) problems.push(`math label clipped: ${k.textContent.slice(0, 24)}`);
   }
   if (/NaN|Infinity/.test(document.getElementById('chart').innerHTML)) problems.push('NaN/Infinity in chart');
+  for (const m of document.querySelectorAll('.learning-scroll .math-block')) if (m.offsetParent && m.scrollWidth > m.clientWidth + 1) problems.push(`lesson formula needs horizontal scroll: ${m.textContent.slice(0, 24)}`);
   return problems;
 }
 
@@ -85,6 +86,18 @@ function inspect() {
   const readoutMath = await page.$eval('#readouts', e => [...e.querySelectorAll('annotation')].map(a => a.textContent));
   assert(readoutMath.some(t => t.includes('m_{12}')), 'posterior mean readout uses m_{12}: ' + readoutMath.join(' ; '));
   assert(readoutMath.some(t => t.includes('v_{12}')), 'posterior std readout uses v_{12}: ' + readoutMath.join(' ; '));
+  // Equal-scale Gaussian chart: both axes share one tick spacing, and the y axis shows a usable scale.
+  for (const [vw, step] of [[1440, 0], [1440, 3], [390, 0], [390, 3]]) {
+    await page.setViewportSize({ width: vw, height: vw > 500 ? 900 : 844 });
+    const ticks = await page.evaluate(s => {
+      PRML.selectStep('gaussian', s); PRML.setupExperiment();
+      const all = [...document.querySelectorAll('#chart .tick-label')].map(t => ({ a: t.getAttribute('text-anchor'), v: +t.textContent }));
+      return { x: all.filter(t => t.a === 'middle').map(t => t.v), y: all.filter(t => t.a === 'end').map(t => t.v) };
+    }, step);
+    assert(ticks.y.length >= 3, `${vw}px gaussian step ${step + 1}: y axis needs at least 3 ticks, got ${ticks.y}`);
+    assert.strictEqual(ticks.x[1] - ticks.x[0], ticks.y[1] - ticks.y[0], `${vw}px gaussian step ${step + 1}: x/y tick spacing must match`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   // Choosing an answer, then moving a slider with the keyboard, keeps step and answer.
   await page.evaluate(() => PRML.selectStep('gaussian', 2));
   await page.click('#quiz-tab');
