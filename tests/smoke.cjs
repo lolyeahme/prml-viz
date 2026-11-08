@@ -14,13 +14,13 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.deepStrictEqual(modules,['gaussian','bayes','regression','classification','descent']);
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
  const previousId=app.state.module+'-'+app.state.step;const param=app.controlSpecs[module][0][0];events.input({target:{dataset:{param},value:String(app.state.params[module][param])}});assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert.strictEqual(app.state.answers[q.id].selected,3);
  app.setupExperiment();assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert(!/NaN|Infinity/.test($('chart').innerHTML));
- for(const [w,h] of [[340,300],[760,420],[1050,550]]){$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();assert(g.B+59<=g.H);assert(g.L>40&&g.R<g.W);assert(!/NaN|Infinity/.test($('chart').innerHTML));if(module==='gaussian'||module==='descent')assert(Math.abs((g.R-g.L)/(g.xmax-g.xmin)-(g.B-g.U)/(g.ymax-g.ymin))<1e-9)}
+ for(const [w,h] of [[340,300],[760,420],[1050,550]]){$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();assert(g.B+59<=g.H);assert(g.L>40&&g.R<g.W);assert(!/NaN|Infinity/.test($('chart').innerHTML));if(['gaussian','descent','pca'].includes(module))assert(Math.abs((g.R-g.L)/(g.xmax-g.xmin)-(g.B-g.U)/(g.ymax-g.ymin))<1e-9)}
  if(module==='bayes'||module==='regression'){app.showRecords();assert($('data-content').innerHTML.includes('<table>'));assert($('data-dialog').open);$('data-dialog').close()}
  click('math-tab');assert.strictEqual(app.state.view,'math');assert($('plot-view').hidden);click('chart-tab');assert(!$('plot-view').hidden);click('quiz-tab');assert(!$('quiz-pane').hidden);click('learn-tab');assert(!$('learn-pane').hidden);
 }
@@ -85,6 +85,33 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const nofit=app.logisticFit(sd,0);assert(!nofit.finite);let prevW=0,prevCE=Infinity;for(const L of [10,1,.1,.01,.001,1e-4]){const f=app.logisticFit(sd,L);assert(f.finite&&f.w>prevW,'w grows as lambda shrinks');const ce=app.crossEntropy(sd,f.w,f.w0);assert(ce<prevCE);prevW=f.w;prevCE=ce}
  for(const seed of [3,4]){const d=app.classData({...app.defaults.classification,n:60},seed);let prev=Infinity;for(const L of [1e-3,.01,.1,1,10]){const f=app.logisticFit(d,L);assert(Math.abs(f.w)<=prev+1e-9,'|w| non-increasing in lambda');prev=Math.abs(f.w)}}
  assert.strictEqual(app.classLambda({loglambda:-6}),0);assert.strictEqual(app.classLambda({loglambda:-1}),.1);
+}
+// PCA module: maximum variance = eigenvector, variance + error = trace, unit dependence, whitening, lesson numbers.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ for(const rho of [-.9,-.3,0,.6,.95])for(const [sx,sy] of [[1.5,.8],[.5,2],[1,1]])for(const seed of [1,42]){
+  const p={...app.defaults.pca,rho,sx,sy,n:150},pts=app.pcaData(p,seed),st=app.pcaStats(pts),N=pts.length;
+  near(st.mean[0],pts.reduce((s,q)=>s+q[0],0)/N,1e-12,'mean');
+  for(const [u,l] of [[st.u1,st.l1],[st.u2,st.l2]]){near(st.S[0][0]*u[0]+st.S[0][1]*u[1],l*u[0],1e-10,'Su=lu');near(st.S[1][0]*u[0]+st.S[1][1]*u[1],l*u[1],1e-10,'Su=lu')}
+  near(st.l1+st.l2,st.trace,1e-12,'trace');assert(st.l1>=st.l2&&st.l2>=0);
+  // Scan directions: variance + J = tr S for every direction, the maximum variance is lambda_1 at u_1, the minimum J is lambda_2.
+  let best=-1;for(let d=0;d<180;d+=.5){const pr=app.pcaProject(pts,st,d*Math.PI/180);near(pr.variance+pr.J,st.trace,1e-10,'variance + J = trace');near(pr.z.reduce((s,z)=>s+z*z,0)/N,pr.variance,1e-10,'mean z^2 = u^T S u');best=Math.max(best,pr.variance);
+   for(let i=0;i<N;i+=37){const e=[pts[i][0]-pr.recon[i][0],pts[i][1]-pr.recon[i][1]];near(e[0]*pr.u[0]+e[1]*pr.u[1],0,1e-12,'error orthogonal to u')}}
+  assert(best<=st.l1+1e-12&&best>st.l1-1e-4,'max variance = lambda_1');const at=app.pcaProject(pts,st,st.angle);near(at.variance,st.l1,1e-10,'u1 variance');near(at.J,st.l2,1e-10,'u1 error');
+  // Whitening: zero mean, identity covariance; |y|^2 equals the Mahalanobis distance.
+  const w=app.pcaWhiten(pts,st);near(w.reduce((s,q)=>s+q[0],0)/N,0,1e-12,'white mean');near(w.reduce((s,q)=>s+q[0]*q[0],0)/N,1,1e-10,'white c11');near(w.reduce((s,q)=>s+q[0]*q[1],0)/N,0,1e-10,'white c12');near(w.reduce((s,q)=>s+q[1]*q[1],0)/N,1,1e-10,'white c22');
+  const S=st.S,det=S[0][0]*S[1][1]-S[0][1]**2;for(let i=0;i<N;i+=29){const dx=pts[i][0]-st.mean[0],dy=pts[i][1]-st.mean[1],m2=(S[1][1]*dx*dx-2*S[0][1]*dx*dy+S[0][0]*dy*dy)/det;near(w[i][0]**2+w[i][1]**2,m2,1e-9,'Mahalanobis')}
+  // Unit change y -> k y: correlation unchanged, standardized eigenvalues are 1 +/- |r|, PC1 moves toward the y axis as k grows.
+  let prev=-1;for(const k of [.1,1,10]){const s2=app.pcaStats(pts.map(([x,y])=>[x,k*y]));near(s2.r,st.r,1e-10,'r invariant');const tilt=Math.abs(Math.sin(s2.angle));if(Math.abs(st.r)>.05)assert(tilt>prev,'PC1 turns toward y as k grows');prev=tilt}
+  const R=[[1,st.r],[st.r,1]],e=app.eigen2(1,st.r,1);near(e.l1,1+Math.abs(st.r),1e-12,'R eigen');near(e.l2,1-Math.abs(st.r),1e-12,'R eigen');
+ }
+ // Lesson numbers use the population covariance [[2.25,.72],[.72,.64]].
+ const e=app.eigen2(2.25,.72,.64);near(e.l1,2.53,5e-3,'l1');near(e.l2,.36,5e-3,'l2');near(e.angle*180/Math.PI,20.9,.05,'angle');near(e.l1/(2.25+.64),.87,5e-3,'87%');near(Math.sqrt(e.l1),1.59,5e-3,'sqrt l1');near(Math.sqrt(e.l2),.60,5e-3,'sqrt l2');
+ const th=Math.PI/3;near(2.25*Math.cos(th)**2+2*.72*Math.cos(th)*Math.sin(th)+.64*Math.sin(th)**2,1.67,5e-3,'60 deg variance');
+ const e10=app.eigen2(2.25,7.2,64);near(e10.angle*180/Math.PI,83.4,.05,'k=10 angle');near(e10.l1/(e10.l1+e10.l2),.98,5e-3,'98%');const e01=app.eigen2(2.25,.072,.0064);near(e01.angle*180/Math.PI,1.8,.05,'k=0.1 angle');
+ near(-2*Math.log(.05),5.99,5e-3,'chi2 95%');assert.strictEqual(app.quizBank.pca.map(q=>q.correct).join(),'2,0,3,1,2');
+ // Sample readouts at the default seed are close to the population values quoted in the lessons.
+ const ds=app.pcaStats(app.pcaData(app.defaults.pca,42));near(ds.l1,2.53,.5,'sample l1');near(app.pcaAngle(ds.angle),20.9,8,'sample angle');
 }
 // Gradient descent chart: every contour ellipse lies completely inside the plot area (user feedback 2026-11-08).
 {let ellipses=0;for(const step of [0,1,2,3,4])for(const xbar of [0,.5,1,2,3])for(const [w,h] of [[340,300],[760,420],[1050,550],[1300,420]]){

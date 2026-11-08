@@ -18,9 +18,10 @@ src/app.js 是现有稳定脚本的原样提取。此次未重构业务逻辑，
 | assemblyConnections、assemblyHTML | 机器人场景和扩展联想 |
 | tex、rich、mathErrors | KaTeX 渲染、富文本数学转换、渲染错误收集 |
 | defaults、state、controlSpecs、presetBank | 默认值、页面状态、参数控件、预设 |
-| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot、descentPlot | 坐标变换、图内公式及五个模块绘图 |
+| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot、descentPlot、pcaPlot | 坐标变换、图内公式及六个模块绘图 |
 | classTheory、classData、logisticFit、crossEntropy、normCdf | 二分类模块：理论后验与判定边界、合成数据、带 L2 的牛顿法拟合、稳定的交叉熵、正态分布函数 |
 | descentData、descentHessian、descentGeometry、descentRun、descentExcess | 梯度下降模块：标定数据、解析 Hessian 与特征分解、批量/随机/mini-batch 迭代、二次型误差 |
+| pcaData、pcaStats、pcaProject、pcaWhiten | PCA 模块：二维高斯定位误差样本、1/N 协方差与特征分解、沿任意方向的投影与重建误差、白化 |
 | selectStep、setupExperiment、updateExperiment | 教学步骤切换、题目实验条件、参数变化后的更新 |
 | showRecords | 按需打开贝叶斯更新记录或回归比较 |
 | globalThis.PRML | 供离线检查访问的计算函数与状态 |
@@ -92,6 +93,10 @@ $$
 噪声生成后减去均值并去掉与 x 相关的分量，使最小二乘解对任何种子和 xbar 都恰为 (1, 2) mm；残差仍不为零，所以单样本梯度在最小点处一般不为零。初始点固定为 (-1, -1) mm。等高线按 E - E* = c 画椭圆，半轴 sqrt(2c/λ_i) 沿特征向量 u_i；c 由可见窗口反推，使外接框（半宽 sqrt(2c (H⁻¹)_kk)）落在窗口内，椭圆不被裁切。
 
 descentRun 每步用 B 个样本的平均梯度更新（B = 20 即批量梯度下降，与闭式解 (I - ηH)^K d0 完全一致；B = 1 为 LMS）。B < N 时每个 epoch 开始随机重排样本。偏离最小点超过 1e6 mm 时判为发散并停止。E - E* 用二次型 ½ dᵀHd 计算，避免两个接近的数相减。
+
+## 主成分分析
+
+样本为零均值二维高斯（sx、sy 单位 mm，相关系数 rho），种子偏移 404。协方差 S 按 PRML 12.3 用 1/N。pcaProject 沿 u = (cos θ, sin θ) 投影：z_n = uᵀ(x_n - x̄)，重建 x̄ + z_n u，返回投影方差 uᵀSu 和平均重建误差 J，二者之和恒为 tr S。第 4 步把 y 换成 k·y（logk 滑块，k = 10^logk），在数值坐标下重新做特征分解；相关系数 r 不随 k 变化，二维标准化后的特征值为 1 ± |r|。第 5 步白化 y_n = L^{-1/2}Uᵀ(x_n - x̄)，样本协方差为单位阵，|y|² 等于马氏距离；虚线圆 |y|² = -2 ln 0.05 ≈ 5.99。
 
 ## 随机性与状态
 
