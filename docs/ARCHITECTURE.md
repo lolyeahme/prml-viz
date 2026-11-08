@@ -18,8 +18,9 @@ src/app.js 是现有稳定脚本的原样提取。此次未重构业务逻辑，
 | assemblyConnections、assemblyHTML | 机器人场景和扩展联想 |
 | tex、rich、mathErrors | KaTeX 渲染、富文本数学转换、渲染错误收集 |
 | defaults、state、controlSpecs、presetBank | 默认值、页面状态、参数控件、预设 |
-| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot | 坐标变换、图内公式及四个模块绘图 |
+| frame、svgMath、gaussianPlot、bayesPlot、regressionPlot、classificationPlot、descentPlot | 坐标变换、图内公式及五个模块绘图 |
 | classTheory、classData、logisticFit、crossEntropy、normCdf | 二分类模块：理论后验与判定边界、合成数据、带 L2 的牛顿法拟合、稳定的交叉熵、正态分布函数 |
+| descentData、descentHessian、descentGeometry、descentRun、descentExcess | 梯度下降模块：标定数据、解析 Hessian 与特征分解、批量/随机/mini-batch 迭代、二次型误差 |
 | selectStep、setupExperiment、updateExperiment | 教学步骤切换、题目实验条件、参数变化后的更新 |
 | showRecords | 按需打开贝叶斯更新记录或回归比较 |
 | globalThis.PRML | 供离线检查访问的计算函数与状态 |
@@ -79,6 +80,18 @@ $$
 数据按先验比例分配两类（n1 = round(N pi1)，至少各 1 个），再在类内抽样；抖动只用于绘图。logisticFit 用牛顿法最小化总和形式的交叉熵加 (lambda/2) w^2（不惩罚 w0），2×2 方程用克拉默法则求解，目标上升时步长减半。lambda = 0 且样本完全可分时返回 finite: false，界面不显示估计曲线。交叉熵用 softplus 计算，不截断概率，因此极端 logit 下仍有限且准确。
 
 正则化滑块 loglambda ≤ -6 表示 lambda = 0；它只用于第 4、5 步的拟合。
+
+## 梯度下降
+
+线性标定 t = w0 + w1 x，N = 20。x 为无量纲的归一化读数，均匀分布在 xbar 两侧，总体标准差固定为 0.5；t 单位 mm。误差取平均形式 E(w) = (1/2N) Σ (t_n - w^T φ_n)^2，φ_n = (1, x_n)，所以
+
+$$
+\mathbf H=\frac1N\sum_n\boldsymbol\phi_n\boldsymbol\phi_n^{\mathsf T}=\begin{pmatrix}1&\bar x\\\bar x&\bar x^2+0.25\end{pmatrix},\qquad\det\mathbf H=0.25 .
+$$
+
+噪声生成后减去均值并去掉与 x 相关的分量，使最小二乘解对任何种子和 xbar 都恰为 (1, 2) mm；残差仍不为零，所以单样本梯度在最小点处一般不为零。初始点固定为 (-1, -1) mm。等高线按 E - E* = c 画椭圆，半轴 sqrt(2c/λ_i) 沿特征向量 u_i。
+
+descentRun 每步用 B 个样本的平均梯度更新（B = 20 即批量梯度下降，与闭式解 (I - ηH)^K d0 完全一致；B = 1 为 LMS）。B < N 时每个 epoch 开始随机重排样本。偏离最小点超过 1e6 mm 时判为发散并停止。E - E* 用二次型 ½ dᵀHd 计算，避免两个接近的数相减。
 
 ## 随机性与状态
 
