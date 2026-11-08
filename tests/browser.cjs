@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'kalman'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'kalman'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -98,6 +98,9 @@ function inspect() {
   // SVM solutions recomputed in Chromium (SMO uses arithmetic only; the Gaussian kernel uses the engine-independent exp).
   const svmNums = await page.evaluate(() => { const b = PRML.defaults.svm, h = PRML.svmHard(b, 42), s = PRML.svmSoft(b, 42), k = PRML.svmKernel(b, 42); return { hard: [h.nw, h.b, ...Array.from(h.a).filter(v => v > 1e-6)].map(v => v.toFixed(6)).join(), soft: [s.margin, s.b, s.dual].map(v => v.toFixed(6)).join(), rbf: [k.b, k.dual, k.valid].map(v => v.toFixed(6)).join() }; });
   assert.deepStrictEqual(svmNums, { hard: '1.097008,-0.280671,0.259920,0.341794,0.601714', soft: '0.478987,0.071484,8.214856', rbf: '-0.435116,14.153465,0.945000' }, 'SVM numbers in Chromium');
+  // Graphical-model numbers recomputed in Chromium.
+  const pgmNums = await page.evaluate(() => { const b = PRML.defaults.pgm, d = PRML.pgmDenoise(b, 42), c = PRML.pgmChain(2); return { fuel: [PRML.pgmFuel(b, { g: 0 }), PRML.pgmFuel(b, { g: 0, b: 0 })].map(v => v.toFixed(6)).join(), icm: [d.errY, d.errX, d.eX].map(v => v.toFixed(6)).join(), chain: c.marg[3].map(v => v.toFixed(6)).join() }; });
+  assert.deepStrictEqual(pgmNums, { fuel: '0.257143,0.111111', icm: '0.093099,0.039714,-5319.200000', chain: '0.457815,0.192345,0.349840' }, 'graphical-model numbers in Chromium');
   // Kalman lesson numbers recomputed in Chromium (data rounded to 1e-9; the filter is arithmetic only).
   const kfNums = await page.evaluate(() => { const b = PRML.defaults.kalman, r = PRML.kfRun(b, 42), t = PRML.kfTuneCurve(b, 42); return { raw: [r.data.z[39], r.rawRms, r.filtRms].map(v => v.toFixed(4)).join(), k10: [r.rows[9].K, r.rows[9].mu, r.rows[9].V].map(v => v.toFixed(4)).join(), tune: [t[0].rms, t[40].rms, t[80].rms].map(v => v.toFixed(4)).join() }; });
   assert.deepStrictEqual(kfNums, { raw: '-4.1313,2.9883,1.5877', k10: '0.2832,2.2719,2.5489', tune: '2.7011,1.5877,2.7612' }, 'Kalman numbers in Chromium');

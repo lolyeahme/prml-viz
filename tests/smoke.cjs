@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,kalman');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,kalman');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -272,6 +272,26 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  assert.strictEqual([-1,0,1,2].map(z=>Math.max(0,1-z)+'/'+f3(Math.log1p(Math.exp(-z))/Math.LN2)).join(),'2/1.895,1/1.000,0/0.452,0/0.183');
  const k5=app.svmKernel(base,42),k1=app.svmKernel({...base,logell:-1},42);assert.strictEqual([k5.sv.filter(Boolean).length,(100*k5.train).toFixed(1),(100*k5.valid).toFixed(1),k1.sv.filter(Boolean).length,(100*k1.train).toFixed(1),(100*k1.valid).toFixed(1)].join(),'31,93.3,94.5,59,100.0,86.5');
  assert.strictEqual(app.quizBank.svm.map(q=>q.correct).join(),'1,2,3,0,1');
+}
+// ---- Graphical models module.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const base=app.defaults.pgm,f3=v=>v.toFixed(3);
+ // Fuel system numbers of PRML 8.30-8.33 as quoted in the notes (page 500).
+ {const J=app.pgmJoint(base);let tot=0,g0=0,g0f0=0;for(const b of[0,1])for(const f of[0,1])for(const g of[0,1]){tot+=J[b][f][g];if(!g){g0+=J[b][f][g];if(!f)g0f0+=J[b][f][g]}}near(tot,1,1e-12,'joint sums to 1');
+  assert.strictEqual([g0,g0f0/.1,app.pgmFuel(base),app.pgmFuel(base,{g:0}),app.pgmFuel(base,{g:0,b:0}),app.pgmFuel(base,{g:0,b:1})].map(f3).join(),'0.315,0.810,0.100,0.257,0.111,0.308');
+  // B and F are independent a priori (no edge), dependent once G is observed.
+  near(app.pgmFuel(base,{b:0}),app.pgmFuel(base),1e-12,'B, F independent');for(const pB of[.3,.6,.9])assert(app.pgmFuel({...base,pB},{g:0,b:0})<app.pgmFuel({...base,pB},{g:0}),'explaining away '+pB)}
+ // Junctions: independence exactly where d-separation says, clear dependence elsewhere.
+ assert.strictEqual(['tt','ht','hh'].map(k=>[0,1].map(o=>f3(app.pgmJunction(k,o))).join('/')).join(),'0.375/0.000,0.409/0.000,0.000/0.428');
+ for(const k of['tt','ht'])assert(app.pgmJunction(k,1)<1e-15&&app.pgmJunction(k,0)>.1,k);assert(app.pgmJunction('hh',0)<1e-15&&app.pgmJunction('hh',1)>.1,'hh');
+ // Chain: messages equal brute-force enumeration of all 3^8 configurations.
+ for(const J of[0,.5,1,2,3.3,5]){const c=app.pgmChain(J),b=app.pgmChainBrute(J);near(c.Z,b.Z,1e-12*b.Z,'Z '+J);c.marg.forEach((r,n)=>r.forEach((v,k)=>near(v,b.marg[n][k],1e-13,'marginal '+J+' '+n+' '+k)))}
+ {const c=app.pgmChain(2),c0=app.pgmChain(0);assert.strictEqual([1,3].map(n=>c.marg[n].map(v=>v.toFixed(2)).join('/')).join(),'0.76/0.10/0.14,0.46/0.19/0.35');assert(c0.marg.slice(1,-1).every(r=>r.every(v=>Math.abs(v-1/3)<1e-12)),'J = 0 uniform');assert.strictEqual(app.PGM_K**app.PGM_N,6561)}
+ // ICM: energy never rises, the result is a local minimum (no single flip lowers E), and beta <= eta/4 changes nothing.
+ for(const beta of[.3,1,2,3])for(const eta of[.5,2.1])for(const noise of[.05,.1,.3]){const d=app.pgmDenoise({...base,beta,eta,noise},42),x=d.x.slice();assert(d.eX<=d.eY+1e-9,'energy');for(let k=0;k<x.length;k+=7){x[k]=-x[k];assert(app.pgmEnergy(x,d.y,beta,eta)>=d.eX-1e-9,'local minimum');x[k]=-x[k]}if(4*beta<=eta)assert.strictEqual(d.errX,d.errY,'no change below threshold')}
+ {const d=app.pgmDenoise(base,42),d2=app.pgmDenoise({...base,beta:2},42),d5=app.pgmDenoise({...base,beta:.5},42),d55=app.pgmDenoise({...base,beta:.55},42);assert.strictEqual([d.errY,d.errX,d2.errX].map(v=>(100*v).toFixed(1)).join(),'9.3,4.0,1.7');assert.strictEqual(d.sweeps,2);assert.strictEqual(d5.errX,d5.errY);assert(d55.errX<d55.errY,'beta .55 changes')}
+ assert.strictEqual(app.quizBank.pgm.map(q=>q.correct).join(),'0,2,3,1,2');
 }
 // ---- Kalman filter module.
 {
