@@ -14,13 +14,13 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.deepStrictEqual(modules,['gaussian','bayes','regression','classification']);
+const modules=Object.keys(app.topics);assert.deepStrictEqual(modules,['gaussian','bayes','regression','classification','descent']);
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
  const previousId=app.state.module+'-'+app.state.step;const param=app.controlSpecs[module][0][0];events.input({target:{dataset:{param},value:String(app.state.params[module][param])}});assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert.strictEqual(app.state.answers[q.id].selected,3);
  app.setupExperiment();assert.strictEqual(app.state.module+'-'+app.state.step,previousId);assert(!/NaN|Infinity/.test($('chart').innerHTML));
- for(const [w,h] of [[340,300],[760,420],[1050,550]]){$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();assert(g.B+59<=g.H);assert(g.L>40&&g.R<g.W);assert(!/NaN|Infinity/.test($('chart').innerHTML));if(module==='gaussian')assert(Math.abs((g.R-g.L)/(g.xmax-g.xmin)-(g.B-g.U)/(g.ymax-g.ymin))<1e-9)}
+ for(const [w,h] of [[340,300],[760,420],[1050,550]]){$('plot-area').clientWidth=w;$('plot-area').clientHeight=h;app.renderPlot();const g=app.getGeometry();assert(g.B+59<=g.H);assert(g.L>40&&g.R<g.W);assert(!/NaN|Infinity/.test($('chart').innerHTML));if(module==='gaussian'||module==='descent')assert(Math.abs((g.R-g.L)/(g.xmax-g.xmin)-(g.B-g.U)/(g.ymax-g.ymin))<1e-9)}
  if(module==='bayes'||module==='regression'){app.showRecords();assert($('data-content').innerHTML.includes('<table>'));assert($('data-dialog').open);$('data-dialog').close()}
  click('math-tab');assert.strictEqual(app.state.view,'math');assert($('plot-view').hidden);click('chart-tab');assert(!$('plot-view').hidden);click('quiz-tab');assert(!$('quiz-pane').hidden);click('learn-tab');assert(!$('learn-pane').hidden);
 }
@@ -85,6 +85,46 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  const nofit=app.logisticFit(sd,0);assert(!nofit.finite);let prevW=0,prevCE=Infinity;for(const L of [10,1,.1,.01,.001,1e-4]){const f=app.logisticFit(sd,L);assert(f.finite&&f.w>prevW,'w grows as lambda shrinks');const ce=app.crossEntropy(sd,f.w,f.w0);assert(ce<prevCE);prevW=f.w;prevCE=ce}
  for(const seed of [3,4]){const d=app.classData({...app.defaults.classification,n:60},seed);let prev=Infinity;for(const L of [1e-3,.01,.1,1,10]){const f=app.logisticFit(d,L);assert(Math.abs(f.w)<=prev+1e-9,'|w| non-increasing in lambda');prev=Math.abs(f.w)}}
  assert.strictEqual(app.classLambda({loglambda:-6}),0);assert.strictEqual(app.classLambda({loglambda:-1}),.1);
+}
+// Gradient descent module: exact quadratic structure, closed-form iterates, step-size limits and lesson numbers.
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ for(const xbar of [0,.5,1,2,3])for(const noise of [0,.3,.6])for(const seed of [1,42,99]){
+  const p={...app.defaults.descent,xbar,noise},d=app.descentData(p,seed),N=d.length,H=app.descentHessian(xbar);
+  // Data Hessian equals the closed form, det H = 0.25, and the least-squares optimum is exactly (1, 2).
+  const s1=d.reduce((s,q)=>s+q.x,0)/N,s2=d.reduce((s,q)=>s+q.x*q.x,0)/N,st=d.reduce((s,q)=>s+q.t,0)/N,sxt=d.reduce((s,q)=>s+q.x*q.t,0)/N;
+  near(s1,H[0][1],1e-12,'H01');near(s2,H[1][1],1e-12,'H11');near(H[0][0]*H[1][1]-H[0][1]**2,.25,1e-12,'det H');
+  const det=s2-s1*s1,w1=(sxt-s1*st)/det,w0=st-w1*s1;near(w0,1,1e-10,'w0 hat');near(w1,2,1e-10,'w1 hat');
+  // E(w) - E* equals the quadratic form, and the analytic gradient matches a finite difference.
+  const Es=app.descentLoss(d,app.DESCENT_OPT);for(const w of [[-1,-1],[0,3],[2.5,-.7]]){near(app.descentLoss(d,w)-Es,app.descentExcess(H,w),1e-9,'quadratic form');const g=app.descentGradient(H,w),e=1e-6;near((app.descentLoss(d,[w[0]+e,w[1]])-app.descentLoss(d,[w[0]-e,w[1]]))/(2*e),g[0],1e-6,'dE/dw0');near((app.descentLoss(d,[w[0],w[1]+e])-app.descentLoss(d,[w[0],w[1]-e]))/(2*e),g[1],1e-6,'dE/dw1')}
+  // Eigen-decomposition: H u = lambda u, orthonormal, and the derived limits.
+  const G=app.descentGeometry(p);for(const [u,l] of [[G.u1,G.l1],[G.u2,G.l2]]){near(H[0][0]*u[0]+H[0][1]*u[1],l*u[0],1e-12,'Hu0');near(H[1][0]*u[0]+H[1][1]*u[1],l*u[1],1e-12,'Hu1')}near(G.u1[0]*G.u2[0]+G.u1[1]*G.u2[1],0,1e-15,'orthogonal');near(G.l1*G.l2,.25,1e-12,'l1 l2');
+  near(Math.max(Math.abs(1-G.etaBest*G.l1),Math.abs(1-G.etaBest*G.l2)),(G.kappa-1)/(G.kappa+1),1e-12,'best rate');
+  for(const eta of [G.etaBest*.9,G.etaBest*1.1])assert(Math.max(Math.abs(1-eta*G.l1),Math.abs(1-eta*G.l2))>G.rateBest,'eta* minimizes the worst factor');
+  // Batch gradient descent equals the closed form d_K = sum_i (1 - eta lambda_i)^K alpha_i u_i.
+  for(const rate of [.1,.5*G.etaMax,.99*G.etaMax])for(const iter of [0,1,7,40]){const run=app.descentRun({...p,rate,iter,batch:20},seed),d0=[app.DESCENT_START[0]-1,app.DESCENT_START[1]-2];let pred=[1,2];for(const [u,l] of [[G.u1,G.l1],[G.u2,G.l2]]){const a=(d0[0]*u[0]+d0[1]*u[1])*(1-rate*l)**iter;pred=[pred[0]+a*u[0],pred[1]+a*u[1]]}near(run.w[0],pred[0],1e-8,'BGD closed form w0');near(run.w[1],pred[1],1e-8,'BGD closed form w1');assert.strictEqual(run.path.length,iter+1)}
+  // Convergence iff eta < 2 / lambda_max.
+  assert(!app.descentRun({...p,rate:.98*G.etaMax,iter:200,batch:20},seed).diverged);const big=app.descentRun({...p,rate:Math.min(2,1.05*G.etaMax),iter:200,batch:20},seed);if(1.05*G.etaMax<=2)assert(big.diverged||app.descentExcess(H,big.w)>app.descentExcess(H,app.DESCENT_START),'diverges above 2/lambda_max');
+  // Mini-batch with B = N is batch gradient descent.
+  const a=app.descentRun({...p,rate:.3,iter:30,batch:20},seed),b=app.descentRun({...p,rate:.3,iter:30,batch:25},seed);near(a.w[0],b.w[0],0,'B clamp');assert.strictEqual(b.B,20);
+ }
+ // SGD with a fixed rate hovers: it gets close but does not keep shrinking; noise-free data lets it converge.
+ for(const seed of [42,139,236]){const p={...app.defaults.descent,...app.quizBank.descent[4].setup},run=app.descentRun(p,seed),dist=run.path.slice(100).map(w=>Math.hypot(w[0]-1,w[1]-2));assert.strictEqual(run.epochs,10);assert(Math.max(...dist)>.05&&Math.max(...dist)<1,'SGD hovers near the optimum');assert(Math.min(...dist)<Math.max(...dist)/3,'distance goes up and down');
+  const bgd=app.descentRun({...p,batch:20},seed);assert(Math.hypot(bgd.w[0]-1,bgd.w[1]-2)<1e-4,'BGD with 200 updates is essentially converged');
+  const clean=app.descentRun({...p,noise:0,iter:200},seed);assert(Math.hypot(clean.w[0]-1,clean.w[1]-2)<1e-3,'noise-free SGD converges')}
+ // Lesson and quiz numbers.
+ const g05=app.descentGeometry({xbar:.5}),g0=app.descentGeometry({xbar:0}),g2=app.descentGeometry({xbar:2});
+ near(g05.l1,1.309,5e-4,'l1 at 0.5');near(g05.l2,.191,5e-4,'l2 at 0.5');near(Math.sqrt(g05.kappa),2.6,.05,'axis ratio');near(g05.etaMax,1.53,5e-3,'eta max');
+ near(1-.5*g05.l1,.35,5e-3,'factor');near(1-.5*g05.l2,.90,5e-3,'factor');near(1-1.4*g05.l1,-.83,5e-3,'factor');near(1-1.6*g05.l1,-1.09,5e-3,'factor');near(Math.abs(1-g05.l1),.31,5e-3,'factor');
+ near(g0.kappa,4,1e-12,'kappa 0');near(g0.etaBest,1.6,1e-12,'eta* 0');near(g0.rateBest,.6,1e-12,'rate 0');near(Math.log(.01)/Math.log(.6),9,.05,'9 steps');
+ near(g2.l1,5.20,5e-3,'l1 at 2');near(g2.l2,.048,5e-4,'l2 at 2');near(g2.kappa,108,.5,'kappa 2');near(g2.etaBest,.38,5e-3,'eta* 2');near(g2.rateBest,.982,5e-4,'rate 2');near(Math.log(.01)/Math.log(g2.rateBest),250,2,'250 steps');assert(.35<g2.etaMax&&1>g2.etaMax);near(1-.2*g2.l1,-.04,5e-3,'u1 factor at eta .2');near(1-.2*g2.l2,.99,5e-3,'u2 factor at eta .2');assert.strictEqual(app.quizBank.descent[3].setup.rate,.2);
+ const first=app.descentRun({...app.defaults.descent,...app.quizBank.descent[0].setup},42),H05=app.descentHessian(.5);near(first.w[0],.75,1e-12,'w1 x');near(first.w[1],.25,1e-12,'w1 y');near(app.descentExcess(H05,app.DESCENT_START),7.25,1e-12,'E0');near(app.descentExcess(H05,first.w),1.02,5e-3,'E1');
+ const gs=app.descentGradient(H05,app.DESCENT_START);near(gs[0],-3.5,1e-12,'grad');near(gs[1],-2.5,1e-12,'grad');
+ assert.strictEqual(app.quizBank.descent.map(q=>q.correct).join(),'0,1,3,2,0');
+ const q2=app.quizBank.descent[2].setup;assert(!app.descentRun({...q2,rate:1.4,iter:200},42).diverged);assert(app.descentRun({...q2,rate:1.6,iter:200},42).diverged);
+ const q3=app.quizBank.descent[3].setup,slow=app.descentRun(q3,42),fast=app.descentRun({...q3,xbar:0},42);assert(app.descentExcess(app.descentHessian(0),fast.w)<.1*app.descentExcess(app.descentHessian(2),slow.w),'centering speeds up');
+ // Standardized centered readings give H = I: one step with eta = 1 reaches the optimum.
+ {const H=[[1,0],[0,1]],d=[-2,-3],w=[-1-(H[0][0]*d[0]),-1-(H[1][1]*d[1])];near(w[0],1,0,'one step');near(w[1],2,0,'one step')}
 }
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
