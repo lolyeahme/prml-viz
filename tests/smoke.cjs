@@ -884,6 +884,26 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   if(a.calc){const c=a.calc(app.state.params[m]);assert(c.rows.length>0&&c.rows.every(r=>r.length===c.head.length),m+s)}
  })}
  assert(lv['难']>=4,'hard-step aids');
+ {const G=(sx,sy,rho)=>{const g=app.gaussianGeometry({mx:0,my:0,sx,sy,rho});return [g.axes[0].std,g.axes[1].std].map(v=>v.toFixed(3)).join('/')+'@'+(g.axes[0].angle*180/Math.PI).toFixed(1)+'/'+[g.axes[0].half,g.axes[1].half].map(v=>v.toFixed(3)).join('/')};
+  assert.strictEqual([G(2,1,0),G(2,1,.5),G(2,1,.9),G(1,1,.8)].join(' '),'2.000/1.000@0.0/4.895/2.448 2.074/0.835@16.8/5.077/2.044 2.201/0.396@25.1/5.387/0.970 1.342/0.447@45.0/3.284/1.095')}
+ assert.strictEqual([1,.5,.1].map(d=>app.infoBinned(1,d).H.toFixed(3)+'/'+(app.infoGaussH(1)-Math.log(d)).toFixed(3)).join(),'1.459/1.419,2.122/2.112,3.722/3.722');
+ assert.strictEqual(app.infoGaussH(.1).toFixed(3)+'/'+app.infoBinned(.1,.05).H.toFixed(3),'-0.884/2.122');
+ assert.strictEqual([[0,1],[2,.6],[0,2.09],[-2,.6]].map(([m,s])=>{const k=app.infoKL(m,s);return k.pq.toFixed(3)+'/'+k.qp.toFixed(3)}).join(),'1.499/2.136,10.419/0.692,0.555/1.275,10.419/0.692');
+ assert.strictEqual([[.5,0],[.5,.1],[.5,.25],[.5,.5],[.9,.1]].map(([a,e])=>{const c=app.infoChannel(a,e);return c.HxGy.toFixed(3)+'/'+c.I.toFixed(3)}).join(),'0.000/1.000,0.469/0.531,0.811/0.189,1.000/0.000,0.258/0.211');
+ assert.strictEqual(app.infoChannel(.9,.1).Hx.toFixed(3),'0.469');
+ assert.strictEqual([20,100].map(n=>{const c=app.dirCounts(42,n),A=c.map(v=>v+1),s=A.reduce((x,y)=>x+y,0);return c.join()+'|'+A.map(v=>(v/s).toFixed(3)).join()}).join(' '),'13,4,3|0.609,0.217,0.174 44,35,21|0.437,0.350,0.214');
+ assert.strictEqual([.5,.7,.95,.05].map(m=>Math.log(m/(1-m)).toFixed(3)+'/'+(m*(1-m)).toFixed(4)).join(),'0.000/0.2500,0.847/0.2100,2.944/0.0475,-2.944/0.0475');
+ {const P=(A,B)=>{let s=0,n=20000;const lo=app.betaSig(-2),hi=app.betaSig(2);for(let i=0;i<n;i++)s+=app.betaPdf(lo+(hi-lo)*(i+.5)/n,A,B);return(s*(hi-lo)/n).toFixed(3)};assert.strictEqual(P(1,1)+'/'+P(2,2),'0.762/0.922')}
+ {const R=n=>{const D=app.blrData(42,'line',Math.max(n,1)).slice(0,n),P=app.blrPost(D,'line',2,25),d=[-.3-P.m[0],.5-P.m[1]],S=P.S,det=S[0][0]*S[1][1]-S[0][1]**2;return P.m.map(v=>v.toFixed(3)).join()+'/'+[Math.sqrt(S[0][0]),Math.sqrt(S[1][1])].map(v=>v.toFixed(3)).join()+'/'+(S[0][1]/Math.sqrt(S[0][0]*S[1][1])).toFixed(2)+'/'+Math.sqrt((d[0]*d[0]*S[1][1]-2*d[0]*d[1]*S[0][1]+d[1]*d[1]*S[0][0])/det).toFixed(1)};
+  assert.strictEqual([0,1,2,5,20].map(R).join(' '),'0.000,0.000/0.707,0.707/0.00/0.8 0.053,0.048/0.485,0.535/-0.92/0.9 -0.387,0.527/0.140,0.171/-0.12/0.6 -0.268,0.358/0.091,0.153/0.20/1.1 -0.217,0.364/0.045,0.073/0.07/2.7')}
+ {const K=(n,x0)=>{const D=app.blrData(42,'sin',n).slice(0,n),P=app.blrPost(D,'gaussb',2,25),k=D.map(d=>app.blrKernel(P,x0,d.x)),mx=Math.max(...k);return [k.reduce((a,b)=>a+b,0),Math.min(...k),app.blrPredict(P,x0).mean,mx].map(v=>v.toFixed(3)).join()+'/'+D[k.indexOf(mx)].x.toFixed(2)+'/'+k.filter(v=>v<0).length};
+  assert.strictEqual([K(25,.5),K(25,.1),K(25,.9),K(4,.5)].join(' '),'0.998,-0.065,-0.246,0.298/0.53/8 1.003,-0.057,0.670,0.212/0.08/10 0.998,-0.054,-0.555,0.445/0.89/13 0.978,-0.051,-0.287,0.928/0.46/1')}
+ {const D=app.blrData(42,'grid',10);assert.strictEqual([0,1,3,9].map(M=>{const R=app.blrEvidence(D,M,5e-3,11.1);return [R.lnEv,R.fit,R.pen].map(v=>v.toFixed(2)).join()}).join(' '),'-21.88,-16.87,-5.00 -18.82,-9.95,-8.87 -17.35,-3.32,-14.04 -20.38,-3.13,-17.26')}
+ {const C=app.blrAlphaCurve(42,25,25),row=la=>C.rows.find(r=>Math.abs(r.la-la)<1e-9);assert.strictEqual([-6,6,1.1,2.9].map(la=>row(la).gamma.toFixed(2)+'/'+row(la).rms.toFixed(3)).join(),'8.99/0.290,1.43/0.475,6.94/0.247,5.20/0.232');assert.strictEqual(Math.log(C.alpha).toFixed(2)+'/'+(C.path.length-1),'1.06/17')}
+ assert.strictEqual([0,5,20,40].map(k=>{const L=app.lcLaplace(k);return [L.z0,L.mean,1/Math.sqrt(L.A),L.sd,L.ZL,L.Z].map(v=>v.toFixed(3)).join()}).join(' '),'0.000,-0.000,1.000,1.000,2.462,2.462 0.065,0.365,0.870,0.779,2.147,1.941 0.077,0.673,0.627,0.643,1.561,1.451 0.062,0.735,0.537,0.622,1.341,1.353');
+ assert.strictEqual([0,.5,1,2].map(xb=>{const g=app.descentGeometry({xbar:xb});return [g.l1,g.l2].map(v=>v.toFixed(3)).join()+'/'+Math.sqrt(g.l1/g.l2).toFixed(2)+'/'+(g.angle*180/Math.PI).toFixed(1)}).join(' '),'1.000,0.250/2.00/0.0 1.309,0.191/2.62/31.7 2.133,0.117/4.27/48.6 5.202,0.048/10.40/64.5');
+ {app.selectStep('nn',2);const ex=[];for(const i of [0,1,2]){app.tourGo(i);ex.push(($('readouts').innerHTML.match(/中心 }([\d.]+\\times10\^\{-\d\}),\\ \\text\{前向 }([\d.]+\\times10\^\{-\d\})/)||[]).slice(1).join('|'))}
+  assert.strictEqual(ex.join(' '),'1.3\\times10^{-7}|1.7\\times10^{-3} 1.3\\times10^{-3}|1.7\\times10^{-1} 1.4\\times10^{-8}|2.1\\times10^{-8}');assert($('readouts').innerHTML.includes('-0.06658'))}
  const f=v=>v.toFixed(3),B=(m,s)=>app.viBound(.3,m,s);
  assert.strictEqual([B(-2,.5).L,B(-2,.5).lnpx,B(0,1).kl,B(0,1).L,B(1.24,.47).kl,B(1.24,.47).L].map(f).join(),'-4.700,-1.975,0.665,-2.640,0.537,-2.512');
  assert.strictEqual([[-1.5,.6],[1.5,.6],[0,1]].map(([m,s])=>{const q=app.viFitQP(.3,m,s);return q.m.toFixed(2)+'/'+q.s.toFixed(2)}).join(),'-1.11/0.48,1.24/0.47,0.20/1.12');
