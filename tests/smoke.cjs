@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod,hmc');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -733,6 +733,42 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const P=J=>{const V=app.spViterbi(y,J),mm=app.spChain(y,J,null).marg.map(q=>q.indexOf(Math.max(...q))+1);return[V.path.join(''),mm.join(''),f(app.spLogP(y,J,V.path),3),f(app.spLogP(y,J,mm),3),f(Math.exp(app.spLogP(y,J,V.path)-app.spLogP(y,J,mm)),2),f(app.spBrute(y,J,null).pmax,4)].join()};
   assert.strictEqual([P(3),P(1.5),P(.5)].join(' '),'22222221,22222311,11.911,11.227,1.98,0.2133 22223311,22223311,3.980,3.980,1.00,0.1216 22223321,12223321,-0.691,-0.821,1.14,0.0544')}
  assert.strictEqual(app.quizBank.sumprod.map(q=>q.correct).join(),'1,1,0,1,1');
+}
+
+// ---- Slice sampling and Hamiltonian Monte Carlo module (notes 11-043 to 11-061).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d),frac=zs=>zs.filter(z=>z>app.HMC_NORM.zb).length/zs.length;
+ // Gradient of E matches finite differences; the normaliser matches a coarser Simpson rule.
+ for(const z of[-2.3,-1,0,.4,1.5,2.7]){const e=1e-6;near(app.hmcdE(z),(app.hmcE(z+e)-app.hmcE(z-e))/(2*e),1e-6,'dE')}
+ {let s=0;const h=.01;for(let i=0;i<=1200;i++){const z=-6+i*h;s+=(i===0||i===1200?1:i%2?4:2)*app.hmcPt(z)}near(s*h/3,app.HMC_NORM.Z,1e-6,'Z');near(app.HMC_NORM.Z,Math.sqrt(2*Math.PI)*(.55+.7*.45),1e-9,'Z closed form')}
+ // Slice sampling: every accepted point lies in the slice, rejected points lie outside, the stepped-out ends lie outside, and the interval contains z.
+ {const S=app.hmcSliceChain(42,1,400);S.rec.forEach(q=>{assert(q.u>=0&&q.u<=app.hmcPt(q.z0),'u range');assert(app.hmcPt(q.out[0])<=q.u&&app.hmcPt(q.out[1])<=q.u,'stepped out');assert(q.out[0]<=q.z0&&q.z0<=q.out[1],'contains z');q.props.forEach(([z,ok])=>assert(ok===(app.hmcPt(z)>=q.u),'in slice'));assert(q.props[q.props.length-1][1],'ends accepted')});
+  const set=app.hmcSliceSet(.65);assert.strictEqual(set.length,2,'two pieces');set.forEach(s=>s.forEach(z=>near(app.hmcPt(z),.65,1e-9,'slice end')))}
+ // Long runs reproduce the target's mass on the right of the barrier and its mean.
+ {const tm=(()=>{let s=0;for(let i=0;i<=12000;i++){const z=-6+i*.001;s+=(i%12000?1:.5)*.001*z*app.hmcPt(z)}return s/app.HMC_NORM.Z})();const S=app.hmcSliceChain(7,1,20000).zs;near(frac(S),app.HMC_NORM.right,.02,'slice mass');near(S.reduce((a,b)=>a+b,0)/S.length,tm,.05,'slice mean');
+  const H=app.hmc1d(7,.5,20,20000).zs;near(frac(H),app.HMC_NORM.right,.03,'hmc mass');near(H.reduce((a,b)=>a+b,0)/H.length,tm,.06,'hmc mean')}
+ // Leapfrog is time reversible and its error in H shrinks like eps^2.
+ {const T=app.hmcLeap([.3],[1.1],.2,25,q=>[app.hmcdE(q[0])]),B=app.hmcLeap(T.z,[-T.r[0]],.2,25,q=>[app.hmcdE(q[0])]);near(B.z[0],.3,1e-9,'reversible z');near(-B.r[0],1.1,1e-9,'reversible r');
+  const dH=e=>{const L=Math.round(2/e),T=app.hmcLeap([.3],[1.1],e,L,q=>[app.hmcdE(q[0])]);return Math.abs(app.hmcE(T.z[0])+T.r[0]**2/2-app.hmcE(.3)-1.1**2/2)};const ratio=dH(.04)/dH(.02);assert(ratio>3&&ratio<5,'second order: '+ratio)}
+ // On H = (z^2 + r^2) / 2 leapfrog is stable below eps = 2 and blows up above.
+ {const big=e=>Math.max(...app.hmcIntegrators(e,200).lf.map(q=>(q[0]**2+q[1]**2)/2));assert(big(1.9)<10&&big(2.05)>1e6,'stability')}
+ // The 2-D Gaussian gradient matches finite differences; the stationary acceptance curve falls to 0 above 2 sigma_min.
+ {const G=app.hmcG2(.15),z=[.4,-.7],e=1e-6,g=G.grad(z);near(g[0],(G.E([z[0]+e,z[1]])-G.E([z[0]-e,z[1]]))/(2*e),1e-5,'g0');near(g[1],(G.E([z[0],z[1]+e])-G.E([z[0],z[1]-e]))/(2*e),1e-5,'g1');
+  const C=app.hmcAccCurve(42,20,.15,[.05,.35],100);assert(C[0]>.97&&C[1]<.01,'acceptance curve')}
+ // Chaining: E_alpha is the stated Gaussian, and with very many samples both estimators reach ln 0.4.
+ {const P=app.hmcAlpha(.3,3),E=z=>.7*z*z/2+.3*(z-3)**2/(2*.16);near((E(1.2)-E(.4))-(P.lam*((1.2-P.m)**2-(.4-P.m)**2)/2),0,1e-9,'E_alpha quadratic');
+  const r=app.hmcChainRuns(5,1,1,200000,1)[0],c=app.hmcChainRuns(5,3,10,200000,1)[0];near(r,Math.log(.4),.02,'direct');near(c,Math.log(.4),.02,'chained')}
+ // Lesson numbers.
+ {const S=app.hmcSliceChain(42,1,4000),q=S.rec[3];assert.strictEqual([f(q.z0,2),f(q.u,3),app.hmcSliceSet(q.u).map(s=>s.map(v=>f(v,2)).join('~')).join(' '),q.w0.map(v=>f(v,2)).join('~'),q.out.map(v=>f(v,2)).join('~'),q.props.map(p=>f(p[0],2)+(p[1]?'y':'n')).join(' ')].join(),'-1.40,0.650,-1.51~-0.49 1.33~1.67,-1.83~-0.83,-1.83~0.17,-0.02n -0.94y');
+  assert.strictEqual([f(S.rec[0].u,3),app.hmcSliceSet(S.rec[0].u).map(s=>s.map(v=>f(v,2)).join('~')).join(' '),f(frac(S.zs),3),f(app.HMC_NORM.right,3)].join(),'0.057,-2.31~2.51,0.356,0.365');
+  const ev=w=>f(app.hmcSliceChain(42,w,4000).rec.reduce((s,t)=>s+t.evals,0)/4000,2);assert.strictEqual([ev(1),ev(.2)].join(),'5.84,13.49');
+  const H=app.hmc1d(42,.2,20,5000);assert.strictEqual([f(H.its[0].p0,2),f(H.its[0].H0,3),f(H.its[0].H1,3),f(H.acc,3),f(frac(H.zs),3),f(frac(app.hmc1d(42,.5,20,5000).zs),3),f(frac(app.hmc1d(42,.2,20,20000).zs),3),f(app.hmcE(app.HMC_NORM.zb),1)].join(),'1.12,0.631,0.647,0.990,0.314,0.386,0.347,2.6');
+  const I=(e,L)=>{const R=app.hmcIntegrators(e,L);return[R.eu,R.me,R.lf].map(p=>f(R.H(p[p.length-1]),3)).join('/')};assert.strictEqual([I(.3,20),I(.2,20),I(1.2,5),f(Math.max(...app.hmcIntegrators(1.2,5).lf.map(q=>(q[0]**2+q[1]**2)/2)),3)].join(),'2.802/0.464/0.501,1.096/0.555/0.503,43.243/0.625/0.506,0.759');
+  assert(app.hmcIntegrators(2.05,20).lf.slice(-1).map(q=>(q[0]**2+q[1]**2)/2)[0]>1e8,'eps 2.05 diverges');
+  const R=app.hmc2d(42,.2,20,.15,200),R2=app.hmc2d(42,.32,20,.15,200),R3=app.hmc2d(42,.3,20,.25,200);assert.strictEqual([f(R.acc,2),f(R.macc,2),f(R.hj,2),f(R.mj,2),f(R2.acc,2),f(R3.acc,2),f(R3.hj,2)].join(),'0.87,0.70,1.08,0.44,0.00,0.93,0.19');
+  const st=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length;return f(m,3)+'±'+f(Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1)),3)};assert.strictEqual([st(app.hmcChainRuns(42,3,1,1000,40)),st(app.hmcChainRuns(42,3,10,1000,40)),st(app.hmcChainRuns(42,4,1,1000,40)),st(app.hmcChainRuns(42,4,20,1000,40)),st(app.hmcChainRuns(42,0,1,1000,40)),st(app.hmcChainRuns(42,0,10,1000,40))].join(),'-1.016±0.535,-0.853±0.164,-3.160±2.108,-0.962±0.232,-0.921±0.027,-0.921±0.044')}
+ assert.strictEqual(app.quizBank.hmc.map(q=>q.correct).join(),'1,1,2,1,1');
 }
 
 // ---- Graphical models module.
