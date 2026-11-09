@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -501,6 +501,53 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  {const xt=Math.sqrt(A[5])*.5+Math.sqrt(1-A[5]),P=app.ddPost(5,xt,.5),P2=app.ddPost(200,Math.sqrt(A[200])*.5+Math.sqrt(1-A[200]),.5);
   assert.strictEqual([f(xt,3),f(Math.sqrt(1-A[4]),3),f(Math.sqrt(B[5]/(1-B[5])),3),f(P.ct,3),f(P.c0,3),f(P.mu,3),f(Math.sqrt(P.v),3),f(P.v/B[5],2),f(P2.c0,3),f(P2.v/B[200],2)].join(),'0.526,0.023,0.013,0.743,0.257,0.520,0.012,0.74,0.010,0.99')}
  assert.strictEqual(app.quizBank.ddpm.map(q=>q.correct).join(),'2,1,0,3,1');
+}
+// ---- Bayesian linear regression module (notes 3-020 to 3-049).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d),L=app.blrData(42,'line',25);
+ // Notes 3-021 (pages 161-164): the two points of figure 3.7 with alpha = 2, beta = 25.
+ {let P=app.blrPost(L.slice(0,1),'line',2,25);assert.strictEqual(P.A.flat().map(v=>+v.toFixed(10)).join(),'27,22.5,22.5,22.25');
+  assert.strictEqual(P.S.flat().map(v=>f(v,4)).join()+'/'+P.m.map(v=>f(v,3)).join(),'0.2354,-0.2381,-0.2381,0.2857/0.053,0.048');
+  P=app.blrPost(L.slice(0,2),'line',2,25);assert.strictEqual(P.A.flat().map(v=>+v.toFixed(10)).join(),'52,5,5,34.5');
+  assert.strictEqual(P.S.flat().map(v=>f(v,4)).join()+'/'+P.m.map(v=>f(v,3)).join(),'0.0195,-0.0028,-0.0028,0.0294/-0.387,0.527')}
+ // Sequential updating (prior = previous posterior) gives the batch posterior.
+ {let m=[0,0],Sinv=[[2,0],[0,2]];for(const d of L.slice(0,10)){const phi=[1,d.x],S0=Sinv.map(r=>r.slice()),b0=[S0[0][0]*m[0]+S0[0][1]*m[1],S0[1][0]*m[0]+S0[1][1]*m[1]];Sinv=S0.map((r,i)=>r.map((v,j)=>v+25*phi[i]*phi[j]));const det=Sinv[0][0]*Sinv[1][1]-Sinv[0][1]**2,S=[[Sinv[1][1]/det,-Sinv[0][1]/det],[-Sinv[0][1]/det,Sinv[0][0]/det]],b=[b0[0]+25*d.t,b0[1]+25*d.t*d.x];m=[S[0][0]*b[0]+S[0][1]*b[1],S[1][0]*b[0]+S[1][1]*b[1]]}
+  const P=app.blrPost(L.slice(0,10),'line',2,25);near(m[0],P.m[0],1e-12,'sequential w0');near(m[1],P.m[1],1e-12,'sequential w1')}
+ // Jacobi eigenvalues: trace and determinant of a 3 x 3 matrix, and a known 2 x 2 case.
+ {assert.strictEqual(app.blrEig([[2,1],[1,2]]).map(v=>+v.toFixed(12)).join(),'1,3');const A=[[4,1,.5],[1,3,.2],[.5,.2,1]],e=app.blrEig(A);near(e[0]+e[1]+e[2],8,1e-12,'trace');
+  const det=4*(3*1-.04)-1*(1-.1)+.5*(.2-1.5);near(e[0]*e[1]*e[2],det,1e-12,'det')}
+ // Log evidence (3.86) equals the Gaussian marginal t ~ N(0, I / beta + Phi Phi^T / alpha) computed directly.
+ {const direct=(D,kind,a,b)=>{const F=D.map(d=>app.blrPhi(d.x,kind)),N=D.length,C=F.map((u,i)=>F.map((v,j)=>u.reduce((s,x,k)=>s+x*v[k],0)/a+(i===j?1/b:0)));
+   const Lc=[];for(let i=0;i<N;i++){Lc.push(new Array(N).fill(0));for(let j=0;j<=i;j++){let s=C[i][j];for(let k=0;k<j;k++)s-=Lc[i][k]*Lc[j][k];Lc[i][j]=i===j?Math.sqrt(s):s/Lc[j][j]}}
+   const y=[];for(let i=0;i<N;i++){let s=D[i].t;for(let k=0;k<i;k++)s-=Lc[i][k]*y[k];y.push(s/Lc[i][i])}return -N/2*Math.log(2*Math.PI)-Lc.reduce((s,r,i)=>s+Math.log(r[i]),0)-y.reduce((s,v)=>s+v*v,0)/2};
+  const G=app.blrData(42,'grid',10),S=app.blrData(42,'sin',25);for(const M of[0,3,9])near(app.blrEvidence(G,M,5e-3,11.1).lnEv,direct(G,M,5e-3,11.1),1e-8,'evidence M='+M);
+  for(const a of[.01,1,50])near(app.blrEvidence(S,'gauss',a,25).lnEv,direct(S,'gauss',a,25),1e-8,'evidence gauss');near(app.blrEvidence(L.slice(0,5),'line',2,25).lnEv,direct(L.slice(0,5),'line',2,25),1e-10,'evidence line')}
+ // Predictive variance never grows as points are added (notes 3-024); far from the Gaussian centres it is the noise 1/beta.
+ {const S=app.blrData(42,'sin',25);for(const x of[-.2,.1,.5,.93,1.2]){let prev=Infinity;for(let n=0;n<=25;n++){const v=app.blrPredict(app.blrPost(S.slice(0,n),'gauss',2,25),x).v;assert(v<=prev+1e-15,'variance grows at '+x);assert(v>=.04,'below noise');prev=v}}
+  near(app.blrPredict(app.blrPost(S,'gauss',2,25),2).v,.04,1e-12,'far variance')}
+ // Equivalent kernel: sum_n k(x, x_n) t_n is the predictive mean; with the bias term the weights sum to 1 as alpha -> 0 (notes 3-030).
+ {const S=app.blrData(42,'sin',25);for(const [a,tol] of[[2,null],[1e-9,1e-5]]){const P=app.blrPost(S,'gaussb',a,25);for(const x of[0,.37,.5,1]){const k=S.map(d=>app.blrKernel(P,x,d.x));near(k.reduce((s,v,i)=>s+v*S[i].t,0),app.blrPredict(P,x).mean,1e-10,'kernel mean');if(tol)near(k.reduce((s,v)=>s+v,0),1,tol,'kernel sum')}}}
+ // Alpha re-estimation converges to the stationary point of the evidence.
+ {const C=app.blrAlphaCurve(42,25,25),S=C.D,e=la=>app.blrEvidence(S,'gauss',Math.exp(la),25).lnEv,l=Math.log(C.alpha);near((e(l+1e-4)-e(l-1e-4))/2e-4,0,1e-5,'evidence stationary');assert(e(l)>e(l+.3)&&e(l)>e(l-.3),'evidence maximum')
+  const R=app.blrEvidence(S,'gauss',C.alpha,25);near(C.alpha*R.mm,R.gamma,1e-8,'gamma = 2 alpha E_W');
+  assert.strictEqual([f(l,2),C.path.length-1,f(R.gamma,2),f(app.blrRms(R.P,C.T),3)].join(),'1.06,17,6.97,0.247');
+  const bt=C.rows.reduce((u,v)=>v.rms<u.rms?v:u),be=C.rows.reduce((u,v)=>v.lnEv>u.lnEv?v:u),row=la=>C.rows.find(q=>Math.abs(q.la-la)<1e-9);
+  assert.strictEqual([f(bt.la,1),f(bt.rms,3),f(be.la,1),f(row(-6).rms,3),f(row(6).rms,3)].join(),'2.9,0.232,1.1,0.290,0.475')}
+ // Lesson numbers.
+ {const row=n=>{const P=app.blrPost(L.slice(0,n),'line',2,25),s0=Math.sqrt(P.S[0][0]),s1=Math.sqrt(P.S[1][1]);return[f(s0,3),f(s1,3),f(P.S[0][1]/(s0*s1),2)].join('/')};assert.strictEqual(row(1)+','+row(2),'0.485/0.535/-0.92,0.140/0.171/-0.12');
+  const S=app.blrData(42,'sin',25),sd=(n,x)=>f(Math.sqrt(app.blrPredict(app.blrPost(S.slice(0,n),'gauss',2,25),x).v),3);
+  assert.strictEqual([0,4,25].map(n=>sd(n,.5)).join()+'/'+[0,4,25].map(n=>sd(n,1.25)).join(),'0.867,0.348,0.229/0.202,0.202,0.201');
+  const kr=n=>{const D=S.slice(0,n),P=app.blrPost(D,'gaussb',2,25),k=D.map(d=>app.blrKernel(P,.5,d.x));return[f(k.reduce((a,b)=>a+b,0),3),f(Math.min(...k),3),f(app.blrPredict(P,.5).mean,3)].join('/')};
+  assert.strictEqual(kr(25)+','+kr(4).split('/')[0],'0.998/-0.065/-0.246,0.978');
+  const G=app.blrData(42,'grid',10),ev=Array.from({length:10},(_,M)=>app.blrEvidence(G,M,5e-3,11.1));
+  assert.strictEqual(ev.map(R=>f(R.lnEv,2)).join(),'-21.88,-18.82,-21.22,-17.35,-17.89,-18.61,-19.13,-19.56,-19.98,-20.38');
+  assert.strictEqual([0,3,9].map(M=>f(ev[M].fit,2)+'/'+f(ev[M].pen,2)).join(),'-16.87/-5.00,-3.32/-14.04,-3.13/-17.26');
+  for(let M=1;M<10;M++)assert(ev[M].pen<ev[M-1].pen,'Occam term falls');
+  // Page experiment: which order wins over 500 datasets.
+  const cnt=new Array(10).fill(0);for(let s=1;s<=500;s++){const D=app.blrData(s,'grid',10);let b=0,bv=-Infinity;for(let M=0;M<10;M++){const v=app.blrEvidence(D,M,5e-3,11.1).lnEv;if(v>bv){bv=v;b=M}}cnt[b]++}
+  assert.strictEqual(cnt.join(' '),'0 6 0 80 356 34 0 0 0 24')}
+ assert.strictEqual(app.quizBank.blr.map(q=>q.correct).join(),'1,2,3,0,1');
 }
 // ---- Graphical models module.
 {

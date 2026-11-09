@@ -8,10 +8,10 @@
   "scope": "tests/smoke.cjs: Node VM with simplified DOM stubs. tests/browser.cjs: headless Chromium via Playwright (layout, label overlap, offline, keyboard); no manual visual review on desktop browsers",
   "results": {
     "status": "PASS",
-    "quizChoices": 360,
-    "lessons": 90,
-    "assemblyScenarios": 90,
-    "assemblyExtensions": 180,
+    "quizChoices": 380,
+    "lessons": 95,
+    "assemblyScenarios": 95,
+    "assemblyExtensions": 190,
     "chartSizes": 3,
     "parameterCases": 250,
     "endpointChecks": 1000,
@@ -20,14 +20,14 @@
     "mathErrors": 0,
     "embeddedFonts": 20,
     "katex": "0.16.21",
-    "bytes": 1189685
+    "bytes": 1226377
   },
   "browser": {
     "status": "PASS",
     "command": "node tests/browser.cjs",
     "browser": "chromium (headless, Playwright)",
     "pages": 6,
-    "stepChecks": 540,
+    "stepChecks": 570,
     "networkRequests": 0,
     "viewports": [
       "1440x900",
