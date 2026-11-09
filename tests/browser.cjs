@@ -85,7 +85,7 @@ function inspect() {
         if (await page.evaluate(() => { const a = document.querySelector('.aid'); return !a || a.scrollWidth > a.clientWidth + 1; })) failures.push(`${where}: aid box overflows`);
         aidChecks++;
       }
-      if (calc) { await page.click('[data-aid="calc-all"]'); if (await page.evaluate(() => { const t = document.querySelector('.aid-table'); return !t || t.closest('.aid').scrollWidth > t.closest('.aid').clientWidth + 1; })) failures.push(`${width}x${height} ${scheme} ${module} step ${step + 1}: hand-calculation table overflows`); aidChecks++; }
+      if (calc) { await page.click('[data-aid="calc-all"]'); if (await page.evaluate(() => { const t = document.querySelector('.aid-table'); return !t || t.scrollWidth > t.clientWidth + 1 || t.closest('.aid').scrollWidth > t.closest('.aid').clientWidth + 1; })) failures.push(`${width}x${height} ${scheme} ${module} step ${step + 1}: hand-calculation table overflows`); aidChecks++; }
     }
     // Derivation panel: every formula fits its column (long formulas wrap after relations and operators instead of scrolling).
     for (const module of modules) {
