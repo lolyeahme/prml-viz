@@ -215,7 +215,7 @@ src/app.js 末尾 NAV_ORDER 之前是入门辅助：`aids[module][step]` 为 `{l
 
 跟我看：tourGo(i) 把参数设为 `{...defaults, ...tour[i].setup}`、种子设为 42，调用 updateExperiment()，并让图例和读数中包含 `look` 关键词的项闪烁（aidPulse）。手算一遍：`calc(p)` 返回 `{title, head, rows, note}`，由当前参数实时计算，updateExperiment() 里的 refreshAidCalc() 负责刷新；`state.aid.shown` 控制已揭开的行数。点击由主点击处理函数先交给 aidClick(b)。
 
-state.aid 在切换模块或步骤时重置。新加辅助时，跟我看里写出的数字要在 tests/smoke.cjs 的“Beginner aids”块中断言。
+state.aid 在切换模块或步骤时重置。新加辅助时，跟我看里写出的数字要在 tests/smoke.cjs 中检查：能在读数里看到的数字写进该句的 `expect:[...]`（smoke 逐句检查它出现在 #readouts 中），读数里没有的数字在“Beginner aids”块中另写断言。
 
 ## 随机性与状态
 
