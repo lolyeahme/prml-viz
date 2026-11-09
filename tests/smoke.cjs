@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -548,6 +548,41 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const cnt=new Array(10).fill(0);for(let s=1;s<=500;s++){const D=app.blrData(s,'grid',10);let b=0,bv=-Infinity;for(let M=0;M<10;M++){const v=app.blrEvidence(D,M,5e-3,11.1).lnEv;if(v>bv){bv=v;b=M}}cnt[b]++}
   assert.strictEqual(cnt.join(' '),'0 6 0 80 356 34 0 0 0 24')}
  assert.strictEqual(app.quizBank.blr.map(q=>q.correct).join(),'1,2,3,0,1');
+}
+// ---- Information theory module (notes 1-055 to 1-070).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d),L2=Math.LN2,len=(p,c)=>p.reduce((s,v,i)=>s+v*c[i].length,0);
+ // Book example of section 1.6: 2 bits of entropy, and the Huffman code gives the book's code words with average length 2.
+ {const c=app.infoHuffman(app.INFO_Q);assert.strictEqual(c.join(),'0,10,110,1110,111100,111101,111110,111111');near(app.infoH(app.INFO_Q)/L2,2,1e-12,'2 bits');near(len(app.INFO_Q,c),2,1e-12,'length 2');
+  const u=new Array(8).fill(1/8);near(app.infoH(u)/L2,3,1e-12,'3 bits');assert(app.infoHuffman(u).every(w=>w.length===3),'uniform code')}
+ // Huffman codes: prefix-free, Kraft sum 1, and H <= average length < H + 1 for flattened distributions.
+ for(let lt=-1.5;lt<=3;lt+=.1){const p=app.infoFlat(app.INFO_Q,Math.exp(lt)),c=app.infoHuffman(p),H=app.infoH(p)/L2,Lc=len(p,c);near(p.reduce((a,b)=>a+b,0),1,1e-12,'normalised');
+  assert(H<=Lc+1e-12&&Lc<H+1,'coding bound');near(c.reduce((s,w)=>s+2**-w.length,0),1,1e-12,'Kraft');for(let i=0;i<8;i++)for(let j=0;j<8;j++)if(i!==j)assert(!c[j].startsWith(c[i]),'prefix-free')}
+ // Maximum entropy: random distributions on 30 bins never exceed ln 30; the uniform one reaches it; flattening raises the entropy.
+ {let x=11;const r=()=>(x=(x*48271)%2147483647)/2147483647;for(let k=0;k<200;k++){const w=Array.from({length:30},()=>r()**3),s=w.reduce((a,b)=>a+b,0);assert(app.infoH(w.map(v=>v/s))<=Math.log(30)+1e-12,'max entropy')}
+  near(app.infoH(new Array(30).fill(1/30)),Math.log(30),1e-12,'uniform');let prev=-1;for(let lt=-1.5;lt<=3;lt+=.25){const H=app.infoH(app.infoFlat(app.INFO_B30,Math.exp(lt)));assert(H>prev,'flattening');prev=H}}
+ // Multiplicity (note 1-060): 7 objects in boxes of 2, 3, 2 give W = 7!/(2!3!2!) = 210; (1/N) ln W approaches H as N grows.
+ near(app.infoMult([2/7,3/7,2/7],7),Math.log(210)/7,1e-12,'W = 210');
+ {const p=app.infoFlat(app.INFO_B30,1),H=app.infoH(p),d=[30,100,1000,10000,100000].map(N=>H-app.infoMult(p,N));for(let i=1;i<d.length;i++)assert(d[i]<d[i-1]&&d[i]>0,'multiplicity converges');assert(d[4]<1e-3,'close at 1e5')}
+ // Differential entropy: numeric integral of -p ln p for the Gaussian; binned entropy tends to h - ln Delta and stays non-negative.
+ for(const s of[.1,.5,1,2.5]){let h=0;const n=20000,a=-12*s,dx=24*s/n;for(let i=0;i<n;i++){const x=a+(i+.5)*dx,p=Math.exp(-x*x/(2*s*s))/(Math.sqrt(2*Math.PI)*s);if(p>0)h-=p*Math.log(p)*dx}near(h,app.infoGaussH(s),1e-9,'gauss entropy');
+  assert(app.infoGaussH(s)>app.infoLapH(s)&&app.infoLapH(s)>app.infoUnifH(s),'gauss largest');for(const dl of[1,.5,.2]){const B=app.infoBinned(s,dl*s);near(B.tot,1,1e-6,'bins sum');assert(B.H>=0,'binned non-negative')}near(app.infoBinned(s,.02*s).H,app.infoGaussH(s)-Math.log(.02*s),2e-4,'binned limit')}
+ near(1/Math.sqrt(2*Math.PI*Math.E),.242,5e-4,'zero entropy sigma');assert(app.infoGaussH(.24)<0&&app.infoGaussH(.245)>0,'sign change');
+ // KL divergence: non-negative; the moment-matched q minimises KL(p||q); the golden-section result for KL(q||p) agrees with a grid search.
+ {for(const [mu,s] of[[0,1],[1,.5],[-2,.6],[3,2]]){const K=app.infoKL(mu,s);assert(K.pq>0&&K.qp>0,'KL positive')}
+  const B=app.infoBestQ();for(const [dm,ds] of[[.1,0],[-.1,0],[0,.05],[0,-.05]])assert(app.infoKL(B.pq.mu+dm,B.pq.s+ds).pq>B.pq.v,'moment matching');
+  let g={v:Infinity};for(let i=30;i<=50;i++)for(let j=50;j<=70;j++){const v=app.infoKL(i*.05,j*.01).qp;if(v<g.v)g={v,mu:i*.05,s:j*.01}}near(B.qp.mu,g.mu,.05,'qp mu');near(B.qp.s,g.s,.01,'qp s');assert(B.qp.v<=g.v+1e-9,'qp minimum');near(B.qp.v,Math.LN2,.002,'about ln 2')}
+ // Binary channel: H[x,y] = H[x] + H[y|x]; I equals KL(p(x,y) || p(x)p(y)); limits at eps = 0 and 0.5.
+ for(const a of[.2,.5,.9])for(const e of[0,.1,.3,.5]){const C=app.infoChannel(a,e),px=[1-a,a],py=[C.J[0][0]+C.J[1][0],C.J[0][1]+C.J[1][1]];let kl=0;for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(C.J[i][j]>0)kl+=C.J[i][j]*Math.log2(C.J[i][j]/(px[i]*py[j]));
+  near(C.I,kl,1e-12,'I = KL');assert(C.I>=-1e-12,'I non-negative');near(C.Hxy,C.Hx+C.HyGx,1e-12,'chain rule');if(e===0)near(C.I,C.Hx,1e-12,'noiseless');if(e===.5)near(C.I,0,1e-12,'independent')}
+ // Lesson numbers.
+ {const row=lt=>{const p=app.infoFlat(app.INFO_Q,Math.exp(lt));return f(app.infoH(p)/L2,3)+'/'+f(len(p,app.infoHuffman(p)),3)};assert.strictEqual([1,-1].map(row).join(),'2.818/2.834,0.722/1.178');near(1/L2,1.44,.005,'nat in bits');
+  const b=lt=>app.infoFlat(app.INFO_B30,Math.exp(lt));assert.strictEqual([f(app.infoH(b(0)),3),f(app.infoMult(b(0),1000),3),f(app.infoMult(b(0),10000),3),f(app.infoH(b(3)),3),f(Math.log(30),2)].join(),'2.112,2.080,2.107,3.332,3.40');
+  assert.strictEqual([f(app.infoGaussH(1),3),f(app.infoLapH(1),3),f(app.infoUnifH(1),3),f(app.infoBinned(1,.5).H,3),f(app.infoGaussH(1)-Math.log(.5),3),f(app.infoBinned(1,.1).H,3),f(app.infoGaussH(1)-Math.log(.1),3),f(app.infoGaussH(.1),3)].join(),'1.419,1.347,1.242,2.122,2.112,3.722,3.722,-0.884');
+  const K=app.infoKL(0,1),B=app.infoBestQ();assert.strictEqual([f(K.pq,3),f(K.qp,3),f(B.pq.s,2),f(B.pq.v,3),f(B.qp.mu,2),f(B.qp.s,2),f(B.qp.v,3)].join(),'1.499,2.136,2.09,0.555,2.00,0.60,0.692');
+  const C=app.infoChannel(.5,.1);assert.strictEqual([C.Hx,C.HxGy,C.I,C.Hxy].map(v=>f(v,3)).join(),'1.000,0.469,0.531,1.469')}
+ assert.strictEqual(app.quizBank.info.map(q=>q.correct).join(),'2,1,3,0,1');
 }
 // ---- Graphical models module.
 {
