@@ -165,6 +165,10 @@ ltRuns 模拟真实错误率 0.2 的固定分类器：200 组、每组 2000 个�
 
 6 × 4 格子，状态 s = 6y + x（y 向上）。起点 0，工位 5（+10），坑 2、3（−10），三者都结束回合；障碍 14；其余每步 −0.4。动作上右下左；以 1 − slip 的概率按原方向走，slip/2 的概率偏到左右两侧之一，撞墙或越界则原地不动。rlTrans 给出合并后的转移表，rlQ 计算 Q(s, a)。rlEvalRandom 与 rlValueIter 做同步扫描并记录每轮 V 与最大变化；rlEvalPolicy 用带主元的高斯消元精确解 (I − γP_π)V = r_π。rlEpisode 用偏移 4101 模拟随机策略（最多 60 步）；rlQLearn 用偏移 5203、ε-贪心、步长 0.1、每回合最多 100 步，每 10 回合保存一次 Q；rlCurve 把每个快照的贪心策略精确求值。贪心动作得分相同时取靠前的方向。
 
+## Beta、Dirichlet 与指数族
+
+betaLnGamma 用 Lanczos 近似（g = 7）；betaPdf、dirLnPdf 由它计算归一化常数。betaTosses 用偏移 8101 抛真实 μ = 0.7 的硬币；dirCounts 用偏移 8203 掷概率 (0.5, 0.3, 0.2) 的三面骰子。betaDecomp 对 m = 0…N 用贝塔-二项分布精确求和，给出先验方差、后验方差的平均与后验均值的方差。betaLogitDens 是 μ ~ Beta(a, b) 时对数几率 θ 的密度；a = b = 0 时返回未归一化的常数。Dirichlet 热图把单纯形分成 36² 个小三角形，用面板色与紫色混合的不透明颜色填充，避免接缝。
+
 ## 信息论
 
 INFO_Q 是书中 8 状态的概率；infoFlat 按 p_i ∝ q_i^{1/τ} 拉平（本页设定）；infoH 以奈特为单位（0 ln 0 = 0）；infoHuffman 用确定的并列规则构造哈夫曼码（与书中码字一致）。INFO_B30 是 30 格上标准差 2 格的离散高斯；infoMult 按最大余数法取整 n_i 后计算 (1/N) ln W。infoBinned 用 normCdf 求每个区间的精确概率。infoKL 在 [−12, 12] 上用 4800 个中点积分两峰分布 p 与高斯 q 之间两个方向的 KL；infoBestQ 对 KL(p‖q) 用矩匹配，对 KL(q‖p) 交替做黄金分割搜索，结果缓存。infoChannel 给出翻转线路的联合分布与各种熵（位）。

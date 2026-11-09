@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -583,6 +583,38 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const K=app.infoKL(0,1),B=app.infoBestQ();assert.strictEqual([f(K.pq,3),f(K.qp,3),f(B.pq.s,2),f(B.pq.v,3),f(B.qp.mu,2),f(B.qp.s,2),f(B.qp.v,3)].join(),'1.499,2.136,2.09,0.555,2.00,0.60,0.692');
   const C=app.infoChannel(.5,.1);assert.strictEqual([C.Hx,C.HxGy,C.I,C.Hxy].map(v=>f(v,3)).join(),'1.000,0.469,0.531,1.469')}
  assert.strictEqual(app.quizBank.info.map(q=>q.correct).join(),'2,1,3,0,1');
+}
+// ---- Beta, Dirichlet and exponential family module (notes 2-002 to 2-013, 2-051 to 2-057).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d);
+ // ln Gamma: factorials, Gamma(1/2) = sqrt(pi), and the recurrence Gamma(x + 1) = x Gamma(x).
+ for(let n=1;n<=20;n++){let lf=0;for(let k=2;k<n;k++)lf+=Math.log(k);near(app.betaLnGamma(n),lf,1e-11,'Gamma('+n+')')}
+ near(app.betaLnGamma(.5),Math.log(Math.sqrt(Math.PI)),1e-13,'Gamma(1/2)');for(const x of[.1,.37,1.7,4.2,12.5])near(app.betaLnGamma(x+1)-app.betaLnGamma(x),Math.log(x),1e-12,'recurrence');
+ // Beta density integrates to 1 and has mean a / (a + b) and variance ab / ((a + b)^2 (a + b + 1)) (2.15-2.16).
+ for(const [a,b] of[[2,2],[3,2],[.5,.5],[7,1.5]]){const n=200000;let s=0,s1=0,s2=0;for(let i=0;i<n;i++){const m=(i+.5)/n,p=app.betaPdf(m,a,b)/n;s+=p;s1+=p*m;s2+=p*m*m}const tol=a<1?3e-3:1e-6;near(s,1,tol,'Beta normalised');near(s1,a/(a+b),tol,'Beta mean');near(s2-s1*s1,a*b/((a+b)**2*(a+b+1)),tol,'Beta variance')}
+ // Conjugate update: posterior = prior x likelihood normalised; sequential updating equals the batch result.
+ {const x=app.betaTosses(42,30),P=app.betaPost(2,2,x),n=4000;let Z=0;const dens=[];for(let i=0;i<n;i++){const m=(i+.5)/n,v=app.betaPdf(m,2,2)*m**P.m*(1-m)**P.l;dens.push(v);Z+=v/n}
+  for(const i of[400,1600,2800,3600])near(dens[i]/Z,app.betaPdf((i+.5)/n,P.A,P.B),1e-6,'posterior shape');let A=2,B=2;x.forEach(v=>{A+=v;B+=1-v});assert(A===P.A&&B===P.B,'sequential')}
+ // Variance decomposition (2.24) and E_D[E[theta | D]] = E[theta], by exact sums; the beta-binomial probabilities sum to 1.
+ for(const [a,b,N] of[[2,2,10],[1,9,1],[1,9,10],[.5,.5,5],[3.5,1,40]]){const D=app.betaDecomp(a,b,N);near(D.rows.reduce((s,q)=>s+q.P,0),1,1e-12,'P(m) sums to 1');near(D.prior,D.Ev+D.Vm,1e-14,'decomposition');near(D.Em,a/(a+b),1e-13,'mean preserved')}
+ // Dirichlet: density 2 everywhere for alpha = (1, 1, 1); integrates to 1 on the simplex; posterior mean (alpha + m) / (alpha_0 + N).
+ {near(Math.exp(app.dirLnPdf([.2,.3,.5],[1,1,1])),2,1e-12,'Dir(1,1,1) = 2');for(const al of[[2,3,4],[1.5,1.5,1.5],[10,10,10]]){const K=600;let s=0,s1=0;for(let i=0;i<K;i++)for(let j=0;j<K-i;j++)for(const o of j<K-i-1?[1/3,2/3]:[1/3]){const u=(i+o)/K,v=(j+o)/K,w=1-u-v,p=Math.exp(app.dirLnPdf([u,v,w],al))/(2*K*K);s+=p;s1+=p*u}
+   near(s,1,3e-3,'Dir normalised');near(s1/s,al[0]/(al[0]+al[1]+al[2]),3e-3,'Dir mean')}}
+ // Bernoulli in exponential-family form: mu^x (1 - mu)^(1 - x) = g(eta) exp(eta x); -d ln g / d eta = mu and the second derivative is mu (1 - mu).
+ for(const mu of[.02,.3,.5,.7,.98]){const eta=Math.log(mu/(1-mu));near(app.betaSig(eta),mu,1e-14,'sigmoid');for(const x of[0,1])near(app.betaSig(-eta)*Math.exp(eta*x),mu**x*(1-mu)**(1-x),1e-14,'exp family form');
+  const d=1e-4,A=app.betaSoftplus;near((A(eta+d)-A(eta-d))/(2*d),mu,1e-8,'first derivative');near((A(eta+d)-2*A(eta)+A(eta-d))/(d*d),mu*(1-mu),1e-6,'second derivative')}
+ // Change of variables to the log-odds: the induced density integrates to 1; Haldane's Beta(0, 0) is flat in theta.
+ for(const [a,b] of[[1,1],[2,2],[.5,.5],[3,1]]){let s=0;const n=40000;for(let i=0;i<n;i++){const t=-40+80*(i+.5)/n;s+=app.betaLogitDens(t,a,b)*80/n}near(s,1,1e-6,'logit density')}
+ for(const t of[-5,-1,0,2,7])near(app.betaLogitDens(t,0,0),1,1e-15,'Haldane flat');
+ // Lesson numbers.
+ {const x=app.betaTosses(42,30),row=n=>{const P=app.betaPost(2,2,x.slice(0,n));return P.m+'/'+P.l+'/'+f(P.mean,3)+'/'+f(Math.sqrt(P.v),3)};assert.strictEqual([10,30].map(row).join(),'5/5/0.500/0.129,19/11/0.618/0.082');near(19/30,.633,5e-4,'ML at 30');
+  const P1=app.betaPost(2,2,[1]);assert(P1.A===3&&P1.B===2&&P1.mean===.6,'figure 2.3');
+  const D1=app.betaDecomp(1,9,1),D2=app.betaDecomp(2,2,10);assert.strictEqual([f(D1.prior,5),f(D1.rows[1].v,4),f(D1.rows[1].P,1),f(D1.Ev,5),f(D1.Vm,5),f(D2.prior,5),f(D2.Ev,5),f(D2.Vm,5)].join(),'0.00818,0.0124,0.1,0.00744,0.00074,0.05000,0.01429,0.03571');assert(D2.rows.every(q=>q.v<D2.prior),'all smaller');
+  const pm=n=>{const c=app.dirCounts(42,n),a0=n+3;return c.join(',')+'/'+c.map(v=>f((v+1)/a0,3)).join(',')};assert.strictEqual(pm(20)+';'+pm(100),'13,4,3/0.609,0.217,0.174;44,35,21/0.437,0.350,0.214');
+  assert.strictEqual([f(Math.log(.7/.3),3),f(.7*.3,2),f(app.betaSig(2)-app.betaSig(-2),3)].join(),'0.847,0.21,0.762');
+  let s=0;const k=40000;for(let i=0;i<k;i++){const t=-2+4*(i+.5)/k;s+=app.betaLogitDens(t,2,2)*4/k}assert.strictEqual(f(s,3),'0.922')}
+ assert.strictEqual(app.quizBank.beta.map(q=>q.correct).join(),'1,1,3,0,2');
 }
 // ---- Graphical models module.
 {

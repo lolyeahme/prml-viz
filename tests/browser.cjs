@@ -20,7 +20,7 @@ const shotsDir = shotsIndex > 0 ? path.resolve(process.argv[shotsIndex + 1]) : n
 if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
 
 const viewports = [[1440, 900], [1024, 768], [390, 844]];
-const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'mcmc', 'kalman', 'ens', 'lt', 'rl', 'ddpm', 'blr', 'info'];
+const modules = ['gaussian', 'bayes', 'regression', 'classification', 'descent', 'pca', 'nn', 'gmm', 'gp', 'svm', 'pgm', 'vi', 'mcmc', 'kalman', 'ens', 'lt', 'rl', 'ddpm', 'blr', 'info', 'beta'];
 
 // Runs inside the page: collect layout problems for the current step.
 function inspect() {
@@ -121,6 +121,8 @@ function inspect() {
   assert.deepStrictEqual(blrNums, { post: '-0.387224421,0.527133974', pred: '0.052615212', kern: '-0.054874348', ev: '-17.353758265', alpha: '1.057979468' }, 'Bayesian regression numbers in Chromium');
   const infoNums = await page.evaluate(() => { const p = PRML.infoFlat(PRML.INFO_Q, Math.E), B = PRML.infoBestQ(), K = PRML.infoKL(0, 1); return { h: PRML.infoH(p).toFixed(12), mult: PRML.infoMult(PRML.infoFlat(PRML.INFO_B30, 1), 1000).toFixed(12), bin: PRML.infoBinned(1, .1).H.toFixed(12), kl: [K.pq, K.qp].map(v => v.toFixed(12)).join(), best: [B.qp.mu, B.qp.s].map(v => v.toFixed(9)).join() }; });
   assert.deepStrictEqual(infoNums, { h: '1.953089571909', mult: '2.080241698404', bin: '3.721940114032', kl: '1.498919499952,2.135550418526', best: '1.997078298,0.604856426' }, 'information theory numbers in Chromium');
+  const betaNums = await page.evaluate(() => { const D = PRML.betaDecomp(3.5, 1, 40), P = PRML.betaPost(2, 2, PRML.betaTosses(42, 30)); return { lg: PRML.betaLnGamma(4.2).toFixed(12), pdf: PRML.betaPdf(.3, 3.5, 1.5).toFixed(12), post: [P.A, P.B].join(), dec: [D.Ev, D.Vm].map(v => v.toExponential(10)).join(), dir: PRML.dirLnPdf([.2, .3, .5], [2, 3, 4]).toFixed(12), logit: PRML.betaLogitDens(.7, 2, 3).toFixed(12) }; });
+  assert.deepStrictEqual(betaNums, { lg: '2.048555636961', pdf: '0.336079675674', post: '21,13', dec: '3.1778458745e-3,2.8247518884e-2', dir: '2.022871190191', logit: '0.195729124272' }, 'Beta and Dirichlet numbers in Chromium');
   const pgmNums = await page.evaluate(() => { const b = PRML.defaults.pgm, d = PRML.pgmDenoise(b, 42), c = PRML.pgmChain(2); return { fuel: [PRML.pgmFuel(b, { g: 0 }), PRML.pgmFuel(b, { g: 0, b: 0 })].map(v => v.toFixed(6)).join(), icm: [d.errY, d.errX, d.eX].map(v => v.toFixed(6)).join(), chain: c.marg[3].map(v => v.toFixed(6)).join() }; });
   assert.deepStrictEqual(pgmNums, { fuel: '0.257143,0.111111', icm: '0.093099,0.039714,-5319.200000', chain: '0.457815,0.192345,0.349840' }, 'graphical-model numbers in Chromium');
   // Kalman lesson numbers recomputed in Chromium (data rounded to 1e-9; the filter is arithmetic only).
