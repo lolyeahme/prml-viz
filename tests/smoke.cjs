@@ -872,5 +872,26 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
  {const g=.01;let V=100,E=0,acc=0;for(let n=0;n<40;n++){const P=n===0?100:V+g,k=P/(P+9);E=n===0?(1-k)**2*9+k*k*9:(1-k)**2*(E+1)+k*k*9;V=(1-k)*P;acc+=E}assert(Math.sqrt(acc/40)<Math.sqrt(app.kfErrVar(app.kfSteady(g,9).K,1,9))-1,'40-step transient')}
  assert.strictEqual(app.quizBank.kalman.map(q=>q.correct).join(),'1,2,0,3,1');
 }
+// ---- Beginner aids: structure for every aid, then the numbers each tour sentence quotes.
+{
+ const lv={'难':0,'中':0};
+ for(const m of modules){const A=app.aids[m]||[];assert(A.length<=5,m);A.forEach((a,s)=>{if(!a)return;lv[a.level]++;assert(a.gist&&a.gist.length>20,m+s);
+  (a.pre||[]).forEach(k=>{const q=app.prereqs[k];assert(q,k);if(q.go){assert(app.topics[q.go[0]]&&q.go[1]>=0&&q.go[1]<5,k)}});
+  if(a.level==='难')assert(a.tour&&a.tour.length>=3&&a.analogy&&a.myth,m+s+' hard steps need tour, analogy and myth');
+  (a.tour||[]).forEach(t=>Object.keys(t.setup).forEach(k=>assert(k in app.defaults[m],m+s+' setup key '+k)));
+  app.selectStep(m,s);assert($('learn-pane').innerHTML.includes('class="aid"'));
+  if(a.tour){for(let i=0;i<a.tour.length;i++){app.tourGo(i);assert.strictEqual(app.state.aid.i,i);for(const [k,v] of Object.entries(a.tour[i].setup))assert.strictEqual(app.state.params[m][k],v)}app.tourGo(a.tour.length);assert.strictEqual(app.state.aid.i,-1)}
+  if(a.calc){const c=a.calc(app.state.params[m]);assert(c.rows.length>0&&c.rows.every(r=>r.length===c.head.length),m+s)}
+ })}
+ assert(lv['难']>=4,'hard-step aids');
+ const f=v=>v.toFixed(3),B=(m,s)=>app.viBound(.3,m,s);
+ assert.strictEqual([B(-2,.5).L,B(-2,.5).lnpx,B(0,1).kl,B(0,1).L,B(1.24,.47).kl,B(1.24,.47).L].map(f).join(),'-4.700,-1.975,0.665,-2.640,0.537,-2.512');
+ assert.strictEqual([[-1.5,.6],[1.5,.6],[0,1]].map(([m,s])=>{const q=app.viFitQP(.3,m,s);return q.m.toFixed(2)+'/'+q.s.toFixed(2)}).join(),'-1.11/0.48,1.24/0.47,0.20/1.12');
+ {const q=app.viFitPQ(.3);assert.strictEqual(q.m.toFixed(2)+'/'+q.s.toFixed(2),'0.25/1.27')}
+ assert.strictEqual([.5,.8,.95].map(r=>Math.sqrt(1-r*r).toFixed(3)).join(),'0.866,0.600,0.312');assert.strictEqual(Math.sqrt(1.8).toFixed(2),'1.34');
+ {const st=app.viGaussStats(app.viGaussData(10,42)),H=app.viVB(st,8).hist,ex=app.viExact(st);
+  assert.strictEqual([H[1].mu,1/Math.sqrt(H[1].lam),H[2].a/H[2].b,H[8].a/H[8].b,1/Math.sqrt(H[8].lam)].map((v,i)=>v.toFixed(i===2?2:3)).join(),'1.284,0.091,3.97,3.724,0.163');
+  assert.strictEqual((ex.a/ex.b).toFixed(2)+'/'+Math.sqrt(ex.b/(ex.a-1)/ex.l).toFixed(3),'3.72/0.182')}
+}
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
