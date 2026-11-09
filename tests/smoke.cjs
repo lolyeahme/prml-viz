@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -615,6 +615,39 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual([f(Math.log(.7/.3),3),f(.7*.3,2),f(app.betaSig(2)-app.betaSig(-2),3)].join(),'0.847,0.21,0.762');
   let s=0;const k=40000;for(let i=0;i<k;i++){const t=-2+4*(i+.5)/k;s+=app.betaLogitDens(t,2,2)*4/k}assert.strictEqual(f(s,3),'0.922')}
  assert.strictEqual(app.quizBank.beta.map(q=>q.correct).join(),'1,1,3,0,2');
+}
+// ---- Nonparametric density module (notes 2-060 to 2-068).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d),integ=(fn,a,b,n)=>{let s=0;const dx=(b-a)/n;for(let i=0;i<n;i++)s+=fn(a+(i+.5)*dx)*dx;return s};
+ // The true density integrates to 1 and its CDF matches the integral.
+ near(integ(app.kdeTrue,-1,2,30000),1,1e-9,'true density');near(integ(app.kdeTrue,-1,.42,30000),app.kdeTrueCdf(.42),1e-6,'true CDF');
+ const D=app.kdeData(42,50);assert.strictEqual(app.kdeData(42,10).join(),D.slice(0,10).join(),'data prefix');
+ // Histogram (2.241): bin areas sum to 1 for any width and offset; the step function integrates to 1.
+ for(const [dl,off] of[[.005,0],[.04,.5],[.0794,.3],[.25,0]]){const B=app.kdeHist(D,dl,off);near(B.reduce((s,b)=>s+b.p*(b.b-b.a),0),1,1e-12,'hist areas');near(integ(x=>app.kdeHistAt(B,x),-1,2,300000),1,2e-3,'hist integral');assert(B.every(b=>Math.abs(b.b-b.a-dl)<1e-12&&Math.abs((b.a-off*dl)/dl-Math.round((b.a-off*dl)/dl))<1e-6),'bin edges')}
+ // Parzen box (2.249) and Gaussian kernel (2.250) estimates integrate to 1; the box value counts points within h / 2.
+ for(const h of[.01,.07,.2]){near(integ(x=>app.kdeBox(D,h,x),-1,2,300000),1,2e-3,'box integral');near(integ(x=>app.kdeGauss(D,h,x),-2,3,100000),1,1e-9,'gauss integral')}
+ near(app.kdeBox(D,.1,.3),D.filter(v=>Math.abs(v-.3)<=.05).length/(50*.1),1e-12,'box count');
+ // Leave-one-out likelihood equals the explicit refit without each point.
+ {const S=D.slice(0,12),h=.06;let s=0;S.forEach((v,i)=>{s+=Math.log(app.kdeGauss(S.filter((_,j)=>j!==i),h,v))});near(app.kdeLoo(S,h),s/12,1e-12,'LOO')}
+ // Counting in R (2.242-2.246): K ~ Bin(N, P); E[K/(NV)] = P / V and sd = sqrt(P(1 - P) / N) / V by exact sums.
+ for(const [x0,V,N] of[[.3,.01,50],[.5,.04,50],[.7,.2,1000]]){const R=app.kdeRegion(x0,V,N);near(R.pk.reduce((s,p)=>s+p,0),1,1e-10,'binomial sums');const m=R.pk.reduce((s,p,k)=>s+p*k/(N*V),0),v=R.pk.reduce((s,p,k)=>s+p*(k/(N*V)-m)**2,0);near(m,R.mean,1e-9,'mean');near(Math.sqrt(v),R.sd,1e-9,'sd');near(R.P,integ(app.kdeTrue,x0-V/2,x0+V/2,4000),1e-6,'P')}
+ // K nearest neighbours: the window of half-width r_K holds exactly K points; the classifier agrees with a full sort.
+ for(const [K,x] of[[1,.31],[5,.5],[20,.9]]){const p=app.kdeKnn(D,K,x),r=K/(50*2*p);assert.strictEqual(D.filter(v=>Math.abs(v-x)<=r+1e-12).length,K,'K inside')}
+ {const Tr=app.knnData(42,200),Q=app.knnData(42,60,9001);for(const K of[1,4,7,25])for(const q of Q){const s=Tr.map(t=>({d:(t.x[0]-q.x[0])**2+(t.x[1]-q.x[1])**2,c:t.c})).sort((a,b)=>a.d-b.d).slice(0,K),v=s.reduce((a,b)=>a+b.c,0),c=2*v===K?s[0].c:2*v>K?1:0;assert.strictEqual(app.knnClass(Tr,K,q.x),c,'knn vote')}}
+ // Bayes error for two equal-covariance Gaussians with equal priors: Phi(-d / 2).
+ near(app.knnBayes(),1-app.normCdf(Math.hypot(1,.4)/.6/2),1e-12,'Bayes error');
+ // Lesson numbers.
+ {const L=lw=>10**lw,H=(lw,o)=>{const B=app.kdeHist(D,L(lw),o);return B.length+'/'+f(app.kdeIse(x=>app.kdeHistAt(B,x)),2)};assert.strictEqual([H(-2.3,0),H(-1.4,0),H(-1.4,.5),H(-1.1,0),H(-.6,0),H(-.6,.5)].join(),'40/4.24,15/0.50,16/0.65,9/0.31,5/0.52,4/0.40');
+  assert.strictEqual(f(Math.max(...app.kdeHist(D,L(-2.3),0).map(b=>b.p)),0),'12');
+  const R=(lw,N,x0=.3)=>{const r=app.kdeRegion(x0,L(lw),N);return f(r.mean,3)+'/'+f(r.sd,3)};assert.strictEqual([R(-2,50),R(-.7,50),R(-1.4,50),R(-1.4,1000),R(-1.4,50,.5)].join(),'2.279/2.110,1.700/0.336,2.250/1.014,2.250/0.227,0.373/0.429');
+  assert.strictEqual([f(app.kdeRegion(.3,.01,50).P,4),f(app.kdeTrue(.3),2),f(app.kdeTrue(.5),3)].join(),'0.0228,2.28,0.362');
+  const G=lw=>f(app.kdeIse(x=>app.kdeGauss(D,L(lw),x)),3),Bx=lw=>f(app.kdeIse(x=>app.kdeBox(D,L(lw),x)),3);assert.strictEqual([G(-2.3),G(-1.4),G(-1.15),G(-.7),Bx(-1.4),Bx(-.7),f(app.kdeGauss(D,L(-1.4),.3),3)].join(),'1.071,0.156,0.168,0.521,0.524,0.152,2.230');
+  const best=n=>{const S=app.kdeData(42,n);let bi={v:1e9},bl={v:-1e9};for(let i=0;i<=44;i++){const h=10**(-2.5+i*.05),e=app.kdeIse(x=>app.kdeGauss(S,h,x)),l=app.kdeLoo(S,h);if(e<bi.v)bi={v:e,h};if(l>bl.v)bl={v:l,h,e}}return f(bi.h,3)+'/'+f(bi.v,3)+'/'+f(bl.h,3)+'/'+f(bl.e,3)};
+  assert.strictEqual([best(50),best(200),best(1000)].join(),'0.050/0.140/0.063/0.151,0.040/0.049/0.035/0.051,0.022/0.016/0.025/0.016');
+  const xs=Array.from({length:481},(_,i)=>-.1+1.2*i/480),KI=K=>{const k=xs.map(x=>app.kdeKnn(D,K,x));let s=0;for(let i=0;i<480;i++)s+=Math.min(1e6,(k[i]+k[i+1])/2)*1.2/480;return f(s,K===1?1:2)};assert.strictEqual([KI(1),KI(5),KI(20)].join(),'28.6,1.43,1.30');
+  const Tr=app.knnData(42,200),Te=app.knnData(42,2000,8503),E=K=>f(Te.reduce((s,t)=>s+(app.knnClass(Tr,K,t.x)!==t.c?1:0),0)/2000,3);assert.strictEqual([E(1),E(5),E(15),E(50),f(app.knnBayes(),3)].join(),'0.289,0.222,0.203,0.193,0.185')}
+ assert.strictEqual(app.quizBank.kde.map(q=>q.correct).join(),'1,1,1,2,1');
 }
 // ---- Graphical models module.
 {
