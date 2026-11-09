@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod,hmc,ppca');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod,hmc,ppca,hmm');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -794,6 +794,31 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual(F.lam.slice(0,4).map(v=>f(v,4)).join(' ')+' '+[kp(.1),kp(.5),kp(.02)].join(' '),'0.2320 0.2246 0.0474 0.0450 0.588/16 0.860/8 0.255/43');
   const ym=k=>[0,1,2].map(g=>{const v=D.filter(q=>q.k===g).map(q=>app.kpProj(F,q.x,k));return f(v.reduce((s,x)=>s+x,0)/v.length,2)}).join('/');assert.strictEqual([ym(0),ym(1)].join(' '),'-0.49/-0.16/0.64 0.46/-0.64/0.18');[2,3,4].forEach(k=>ym(k).split('/').forEach(v=>assert(Math.abs(+v)<.03,'later components centred')))}
  assert.strictEqual(app.quizBank.ppca.map(q=>q.correct).join(),'1,1,2,1,1');
+}
+
+// ---- Hidden Markov model module (notes 13-001 to 13-040).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d);
+ // Brute force over all 3^7 state paths of a short sequence: p(X), gamma, xi and the most probable path match forward-backward and Viterbi.
+ for(const [a,sd] of[[.8,.7],[.6,.5],[.95,1]]){const P=app.hmmModel(a,sd),X=app.hmmData(42,a,sd,7).x,F=app.hmmFB(X,P),V=app.hmmViterbi(X,P),N=7;let Z=0,best=-Infinity,arg=null;const g=X.map(()=>[0,0,0]),xi=X.slice(1).map(()=>[[0,0,0],[0,0,0],[0,0,0]]);
+  for(let c=0;c<3**N;c++){let t=c;const z=[];for(let n=0;n<N;n++){z.push(t%3);t=Math.floor(t/3)}const l=app.hmmLogJoint(X,z,P);if(!Number.isFinite(l))continue;const p=Math.exp(l);Z+=p;z.forEach((k,n)=>{g[n][k]+=p;if(n)xi[n-1][z[n-1]][k]+=p});if(l>best){best=l;arg=z.join('')}}
+  near(F.lnp,Math.log(Z),1e-10,'ln p(X)');F.g.forEach((q,n)=>q.forEach((v,k)=>near(v,g[n][k]/Z,1e-10,'gamma')));F.xi.forEach((m,n)=>m.forEach((r,j)=>r.forEach((v,k)=>near(v,xi[n][j][k]/Z,1e-10,'xi'))));assert.strictEqual(V.path.join(''),arg,'viterbi');near(V.lmax,best,1e-10,'viterbi value')}
+ // Scaled quantities: alpha-hat sums to 1, gamma sums to 1, the sum of ln c_n equals ln of the unscaled sum while it is representable.
+ {const P=app.hmmModel(.8,.7),X=app.hmmData(42,.8,.7,60).x,F=app.hmmFB(X,P),NV=app.hmmNaive(X,P);F.ah.forEach(q=>near(q.reduce((a,b)=>a+b,0),1,1e-12,'alpha-hat'));F.g.forEach(q=>near(q.reduce((a,b)=>a+b,0),1,1e-12,'gamma'));let s=0;F.c.forEach((c,n)=>{s+=Math.log(c);near(Math.log(NV[n]),s,1e-9,'sum ln c')});
+  F.g.forEach((q,n)=>{if(n)for(let k=0;k<3;k++)near(F.xi[n-1].reduce((a,r)=>a+r[k],0),q[k],1e-10,'xi marginal')})}
+ // Baum-Welch never lowers the likelihood; rows of A sum to 1; a transition started at 0 stays 0.
+ {const X=app.hmmData(42,.8,.7,200).x,H=app.hmmEM(X,app.hmmInit(X),40);for(let i=1;i<H.length;i++)assert(H[i].lnp>=H[i-1].lnp-1e-9,'EM monotone');H[40].P.A.forEach(r=>near(r.reduce((a,b)=>a+b,0),1,1e-12,'row sum'));
+  const P0=app.hmmInit(X);P0.A=[[.6,.4,0],[.25,.5,.25],[0,.4,.6]];const H2=app.hmmEM(X,P0,15);assert(H2[15].P.A[0][2]===0&&H2[15].P.A[2][0]===0,'zeros stay')}
+ // Lesson numbers.
+ {const P=app.hmmModel(.8,.7),D=app.hmmData(42,.8,.7,60),F=app.hmmFB(D.x,P),V=app.hmmViterbi(D.x,P),gp=F.g.map(g=>g.indexOf(Math.max(...g)));
+  assert.strictEqual([D.z.filter((k,n)=>n&&k!==D.z[n-1]).length,[0,1,2].map(k=>D.z.filter(z=>z===k).length).join('/')].join(),'11,26/30/4');
+  assert.strictEqual([12,13,0].map(n=>f(D.x[n],2)+'|'+(D.z[n]+1)+'|'+F.ah[n].map(v=>f(v,3)).join('/')+'|'+F.g[n].map(v=>f(v,3)).join('/')).join(' ')+' '+f(F.lnp,3),'0.46|2|0.893/0.107/0.000|0.238/0.762/0.000 3.18|2|0.001/0.587/0.412|0.000/0.351/0.649 2.68|3|0.001/0.209/0.790|0.000/0.460/0.540 -81.895');
+  const err=q=>q.reduce((s,k,n)=>s+(k!==D.z[n]),0),diff=gp.map((k,n)=>k!==V.path[n]?(n+1)+':'+(V.path[n]+1)+(k+1):'').filter(Boolean).join(' ');assert.strictEqual([err(V.path),err(gp),diff,f(V.lmax,3),f(app.hmmLogJoint(D.x,gp,P),3)].join(),'5,5,1:23 6:23,-89.126,-91.311');
+  let forb=0;for(let n=1;n<60;n++)if(Math.abs(gp[n]-gp[n-1])===2)forb++;assert.strictEqual(forb,0,'no forbidden jump in this sample');
+  const DL=app.hmmData(42,.8,.7,800),FL=app.hmmFB(DL.x,P),NV=app.hmmNaive(DL.x,P),z0=NV.findIndex(v=>v===0);assert.strictEqual([z0+1,NV[z0-1],f(FL.lnp/Math.LN10,1),f(Math.min(...FL.c),3),f(Math.max(...FL.c),3)].join(),'521,5e-324,-495.6,0.002,0.468');
+  const X2=app.hmmData(42,.8,.7,200).x,H=app.hmmEM(X2,app.hmmInit(X2),40);assert.strictEqual([0,1,5,40].map(i=>f(H[i].lnp,2)).join(' ')+' '+H[40].P.mu.map(v=>f(v,2)).join('/')+' '+H[40].P.A.map((q,k)=>f(q[k],2)).join('/')+' '+f(app.hmmFB(X2,P).lnp,2)+' '+f(H[40].P.A[0][2],3),'-371.91 -306.06 -269.28 -265.14 0.08/1.78/3.18 0.87/0.84/0.75 -273.52 0.032')}
+ assert.strictEqual(app.quizBank.hmm.map(q=>q.correct).join(),'1,0,1,1,1');
 }
 
 // ---- Graphical models module.
