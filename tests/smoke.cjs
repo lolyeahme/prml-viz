@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -648,6 +648,38 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const xs=Array.from({length:481},(_,i)=>-.1+1.2*i/480),KI=K=>{const k=xs.map(x=>app.kdeKnn(D,K,x));let s=0;for(let i=0;i<480;i++)s+=Math.min(1e6,(k[i]+k[i+1])/2)*1.2/480;return f(s,K===1?1:2)};assert.strictEqual([KI(1),KI(5),KI(20)].join(),'28.6,1.43,1.30');
   const Tr=app.knnData(42,200),Te=app.knnData(42,2000,8503),E=K=>f(Te.reduce((s,t)=>s+(app.knnClass(Tr,K,t.x)!==t.c?1:0),0)/2000,3);assert.strictEqual([E(1),E(5),E(15),E(50),f(app.knnBayes(),3)].join(),'0.289,0.222,0.203,0.193,0.185')}
  assert.strictEqual(app.quizBank.kde.map(q=>q.correct).join(),'1,1,1,2,1');
+}
+// ---- Linear discriminants, perceptron and Laplace module (notes 4-009 to 4-021, 4-046 to 4-047).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d);
+ // Linear solve against a known system.
+ {const x=app.lcSolve([[2,1,0],[1,3,1],[0,1,4]],[3,10.25,17]);near(x[0],0.5,1e-12,'solve');near(x[1],2,1e-12,'solve');near(x[2],3.75,1e-12,'solve')}
+ // Least squares: the normal equations hold (gradient zero); with equal class sizes and +-1 targets the direction equals Fisher's (note 4-015).
+ for(const out of[0,7,20]){const D=app.lcLsData(42,out),w=app.lcLeastSq(D),g=[0,0,0];D.forEach(p=>{const y=w[0]+w[1]*p.x[0]+w[2]*p.x[1],e=y-(p.c?1:-1);g[0]+=e;g[1]+=e*p.x[0];g[2]+=e*p.x[1]});g.forEach(v=>near(v,0,1e-9,'LS normal equations'))}
+ {const D=app.lcLsData(42,0),w=app.lcLeastSq(D),F=app.lcFisher(D);near(w[1]/w[2],F.w[0]/F.w[1],1e-9,'LS equals Fisher')}
+ // Logistic regression: the penalised gradient is zero at the answer.
+ for(const out of[0,20]){const D=app.lcLsData(42,out),w=app.lcLogistic(D),g=[0,.01*w[1],.01*w[2]];D.forEach(p=>{const y=1/(1+Math.exp(-(w[0]+w[1]*p.x[0]+w[2]*p.x[1])));g[0]+=y-p.c;g[1]+=(y-p.c)*p.x[0];g[2]+=(y-p.c)*p.x[1]});g.forEach(v=>near(v,0,1e-9,'logistic gradient'))}
+ // Fisher: the closed-form direction maximises J over a fine angle scan; J is scale-free.
+ {const D=app.lcFiData(42),F=app.lcFisher(D),af=app.lcAng(F.w),Jf=app.lcJ(D,F,af).J;for(let th=-90;th<90;th+=.25)assert(app.lcJ(D,F,th).J<=Jf+1e-12,'Fisher maximum at '+th);
+  const w=[3*Math.cos(.4),3*Math.sin(.4)],a=w[0]*F.dm[0]+w[1]*F.dm[1],s=w[0]*(F.S[0][0]*w[0]+F.S[0][1]*w[1])+w[1]*(F.S[1][0]*w[0]+F.S[1][1]*w[1]);near(a*a/s,app.lcJ(D,F,.4*180/Math.PI).J,1e-12,'J scale free')}
+ // Perceptron: each update adds t_n phi_n for a misclassified point; on separable data it ends with no errors, within the Novikoff bound.
+ {const D=app.lcPcData(42);assert(D.every(p=>Math.abs((p.x[1]-.6*p.x[0]-.3)/Math.hypot(.6,1))>=.25),'margin data');const P=app.lcPerceptron(D,[0,1,0],1000),N=app.lcNovikoff(D);assert(P.converged&&P.hist[P.hist.length-1].err===0,'converged');
+  for(let i=1;i<P.hist.length;i++){const q=D[P.hist[i].n],t=q.c?1:-1,w=P.hist[i-1].w,ph=[1,q.x[0],q.x[1]];assert((w[0]+w[1]*q.x[0]+w[2]*q.x[1])*t<=0,'update on an error');P.hist[i].w.forEach((v,k)=>near(v,w[k]+t*ph[k],1e-12,'update rule'))}
+  assert(P.hist.length-1<=N.bound,'Novikoff bound');assert(N.gamma>0,'separable');
+  for(const w0 of[[0,0,0],[-1,1,1],[2,-1,.5]]){const Q=app.lcPerceptron(D,w0,1000);assert(Q.converged&&Q.hist.length-1<=N.bound,'bound for other starts')}}
+ // XOR: no line separates the four clusters (raw perceptron never reaches zero errors in 2000 updates); with x1 x2 it converges.
+ {const D=app.lcXorData(42),P=app.lcPerceptron(D,[0,0,0],2000);assert(!P.converged&&Math.min(...P.hist.map(h=>h.err))>0,'XOR not separable');assert(app.lcPerceptron(D,[0,0,0,0],2000,true).converged,'XOR with product')}
+ // Laplace: the mode is a stationary point of ln f, A matches a numerical second derivative, k = 0 is exact.
+ for(const k of[0,5,20,40]){const L=app.lcLaplace(k),d=1e-4,e=1e-6,F=z=>app.lcLnF(z,k);near((F(L.z0+e)-F(L.z0-e))/(2*e),0,1e-6,'stationary');near(-(F(L.z0+d)-2*F(L.z0)+F(L.z0-d))/(d*d),L.A,1e-3,'curvature');near(L.ZL,Math.exp(F(L.z0))*Math.sqrt(2*Math.PI/L.A),1e-12,'Z formula')}
+ {const L=app.lcLaplace(0);near(L.ZL,L.Z,1e-9,'exact for k = 0');near(L.Z,Math.sqrt(2*Math.PI)/(1+Math.exp(-4)),1e-9,'Z for k = 0')}
+ // Lesson numbers.
+ {const row=out=>{const D=app.lcLsData(42,out),a=app.lcLeastSq(D),b=app.lcLogistic(D);return app.lcErrs(D,a)+'/'+app.lcErrs(D,b)+'/'+f(app.lcAng([a[1],a[2]]),1)+'/'+f(app.lcAng([b[1],b[2]]),1)};assert.strictEqual([0,5,20].map(row).join(),'1/1/-49.8/-52.2,5/1/-72.2/-52.2,10/1/-81.0/-52.2');
+  const D=app.lcFiData(42),F=app.lcFisher(D),af=app.lcAng(F.w),J=th=>{const q=app.lcJ(D,F,th);return f(q.J,3)+'/'+q.err};assert.strictEqual([f(app.lcAng(F.dm),1),f(af,1),J(-12),J(af),J(0),J(45)].join(),'-11.6,-44.1,0.024/20,0.471/0,0.014/25,0.002/37');
+  const Dp=app.lcPcData(42),P=app.lcPerceptron(Dp,[0,1,0],1000),N=app.lcNovikoff(Dp);assert.strictEqual(P.hist.map(h=>h.err).join()+'/'+[f(N.R,2),f(N.gamma,3),f(N.bound,1)].join(),'26,15,3,9,5,5,0/3.35,0.370,81.9');
+  const X=app.lcXorData(42),R=app.lcPerceptron(X,[0,0,0],60),S=app.lcPerceptron(X,[0,0,0,0],60,true),re=R.hist.slice(1).map(h=>h.err);assert.strictEqual([Math.min(...re),Math.max(...re),S.hist.map(h=>h.err).join(' ')].join(),'11,30,40 7 8 2 1 1 0');
+  const L=k=>{const q=app.lcLaplace(k);return[q.z0,q.mean,1/Math.sqrt(q.A),q.sd,q.ZL,q.Z].map(v=>f(v,3)).join(' ')};assert.strictEqual([L(20),L(5),f(app.lcLaplace(0).Z,3)].join(),'0.077 0.673 0.627 0.643 1.561 1.451,0.065 0.365 0.870 0.779 2.147 1.941,2.462')}
+ assert.strictEqual(app.quizBank.lincls.map(q=>q.correct).join(),'1,2,1,1,1');
 }
 // ---- Graphical models module.
 {
