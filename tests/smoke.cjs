@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -680,6 +680,35 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const X=app.lcXorData(42),R=app.lcPerceptron(X,[0,0,0],60),S=app.lcPerceptron(X,[0,0,0,0],60,true),re=R.hist.slice(1).map(h=>h.err);assert.strictEqual([Math.min(...re),Math.max(...re),S.hist.map(h=>h.err).join(' ')].join(),'11,30,40 7 8 2 1 1 0');
   const L=k=>{const q=app.lcLaplace(k);return[q.z0,q.mean,1/Math.sqrt(q.A),q.sd,q.ZL,q.Z].map(v=>f(v,3)).join(' ')};assert.strictEqual([L(20),L(5),f(app.lcLaplace(0).Z,3)].join(),'0.077 0.673 0.627 0.643 1.561 1.451,0.065 0.365 0.870 0.779 2.147 1.941,2.462')}
  assert.strictEqual(app.quizBank.lincls.map(q=>q.correct).join(),'1,2,1,1,1');
+}
+// ---- Relevance vector machine module (notes 7-031 to 7-044).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d);
+ const D=app.rvmData(42),Phi=D.map(d=>app.rvmBasis(D,.15,d.x)),t=D.map(d=>d.t);
+ // Inverse and log determinant from the Cholesky factor.
+ {const A=[[4,1,0],[1,3,1],[0,1,2]],R=app.rvmInv(A);for(let i=0;i<3;i++)for(let j=0;j<3;j++){let s=0;for(let k=0;k<3;k++)s+=A[i][k]*R.I[k][j];near(s,i===j?1:0,1e-12,'inverse')}near(R.ld,Math.log(4*(3*2-1)-1*(1*2-0)),1e-12,'log det')}
+ // Posterior mean solves (A + beta Phi^T Phi) m = beta Phi^T t; the log evidence equals ln N(t | 0, C) computed directly (7.85).
+ {const al=Phi[0].map((_,i)=>i%3?2:Infinity),be=15,P=app.rvmPost(Phi,t,al,be),act=P.act;assert.strictEqual(act.length,20,'active count');act.forEach((k,i)=>{let s=al[k]*P.m[i];for(let n=0;n<30;n++){let y=0;act.forEach((k2,j)=>{y+=Phi[n][k2]*P.m[j]});s+=be*Phi[n][k]*(y-t[n])}near(s,0,1e-9,'posterior mean equation')});
+  const C=t.map((_,n)=>t.map((_,m)=>(n===m?1/be:0)+act.reduce((s,k)=>s+Phi[n][k]*Phi[m][k]/al[k],0))),R=app.rvmInv(C),q=t.reduce((s,a,n)=>s+a*t.reduce((u,b,m)=>u+R.I[n][m]*b,0),0);near(P.lnEv,-.5*(30*Math.log(2*Math.PI)+R.ld+q),1e-8,'log evidence')}
+ // Re-estimation: the converged state is a fixed point of (7.87)-(7.88), the evidence never falls over the iterations, and pruned alphas stay infinite.
+ {const F=app.rvmFit(D,.15),L=F.last,P=app.rvmPost(Phi,t,L.alpha,L.beta);let g=0;P.act.forEach((k,i)=>{const gi=1-L.alpha[k]*P.S[i][i];g+=gi;near(Math.log(gi/(P.m[i]**2)),Math.log(L.alpha[k]),1e-5,'alpha fixed point')});near(Math.log((30-g)/P.E),Math.log(L.beta),1e-5,'beta fixed point');
+  for(let i=1;i<F.hist.length;i++){assert(F.hist[i].lnEv>=F.hist[i-1].lnEv-1e-9,'evidence rises at '+i);F.hist[i-1].alpha.forEach((a,k)=>{if(!Number.isFinite(a))assert(!Number.isFinite(F.hist[i].alpha[k]),'pruned stays pruned')})}}
+ // Predictive variance far from the data tends to 1 / beta (7.91); the GP variance tends to 1 + 1 / beta.
+ {const L=app.rvmFit(D,.15).last,p=app.rvmPredict(D,.15,L,5);near(p.v,1/L.beta+(L.actIdx[0]===0?L.S[0][0]:0),1e-12,'far variance');near(app.rvmGp(D,.15,L.beta,[5])[0].v,1+1/L.beta,1e-9,'GP far variance')}
+ // Two data points: ln N(t | 0, C) matches a direct evaluation; the optimum alpha maximises it; s and q follow (7.98)-(7.99) with C_-i = I / beta.
+ for(const th of[23,60,120,150]){const Q=app.rvmTwo(th,0);if(Number.isFinite(Q.aOpt)){const lo=Math.log(Q.aOpt),v=la=>app.rvmTwo(th,la).lnC;assert(v(lo)>=v(lo+.05)&&v(lo)>=v(lo-.05),'optimum alpha');near(app.rvmTwo(th,lo).lnC-Q.lnC0,app.rvmLambda(Q.aOpt,Q.q*Q.q,Q.s),1e-12,'lambda equals evidence change')}else for(const la of[-3,0,3,6])assert(app.rvmTwo(th,la).lnC<Q.lnC0,'prune: any finite alpha is worse')}
+ // lambda(alpha): maximum at s^2 / (q^2 - s) when q^2 > s, increasing towards 0 otherwise.
+ for(const [q2,s] of[[4,1],[2,1],[3,.5]]){const a=app.rvmAlphaOpt(q2,s),d=1e-6;near((app.rvmLambda(a*(1+d),q2,s)-app.rvmLambda(a*(1-d),q2,s))/(2*a*d),0,1e-6,'stationary')}
+ for(const [q2,s] of[[1,2],[2,2],[0,1]]){assert(!Number.isFinite(app.rvmAlphaOpt(q2,s)),'infinite');let prev=-Infinity;for(let l=-5;l<=12;l+=.5){const v=app.rvmLambda(Math.exp(l),q2,s);assert(v>prev&&v<=1e-15,'increasing to 0');prev=v}}
+ // Lesson numbers.
+ {const row=ell=>{const L=app.rvmFit(D,ell).last;return L.actIdx.filter(i=>i>0).length+'/'+f(L.lnEv,3)};assert.strictEqual([.05,.15,.3].map(row).join(),'8/-7.863,4/-3.063,4/-8.257');
+  const F=app.rvmFit(D,.15),L=F.last;assert.strictEqual([L.act,f(L.beta,2),L.actIdx.map(i=>i?f(D[i-1].x,3):'b').join(' '),F.hist.length-1].join(),'4,20.48,0.003 0.248 0.733 0.999,937');
+  assert.strictEqual([0,5,10,30,100,300].map(k=>F.hist[k].act).join()+'/'+[0,10,30].map(k=>f(F.hist[k].lnEv,2)).join(),'31,23,15,8,6,5/-12.11,-4.16,-3.07');
+  const v=x=>f(app.rvmPredict(D,.15,L,x).v,4),g=x=>f(app.rvmGp(D,.15,L.beta,[x])[0].v,4);assert.strictEqual([v(.5),g(.5),v(1.5),g(1.5),f(1/L.beta,4)].join(),'0.0502,0.0588,0.0488,1.0488,0.0488');
+  const T=(th,la)=>f(app.rvmTwo(th,la).lnC,3);assert.strictEqual([T(120,0),T(120,3),f(app.rvmTwo(0,0).lnC0,3),T(23,0),f(Math.log(app.rvmTwo(23,0).aOpt),3),f(Math.log(app.rvmTwo(60,0).aOpt),3),f(app.rvmTwo(22.62,0).q**2,2)].join(),'-3.365,-2.880,-2.835,-2.257,-0.174,0.567,6.76');
+  assert.strictEqual([f(Math.log(app.rvmAlphaOpt(4,1)),4),f(app.rvmLambda(1/3,4,1),4),f(app.rvmLambda(1,1,2),3),f(app.rvmLambda(Math.exp(5),1,2),4)].join(),'-1.0986,0.8069,-0.383,-0.0034')}
+ assert.strictEqual(app.quizBank.rvm.map(q=>q.correct).join(),'1,0,1,1,1');
 }
 // ---- Graphical models module.
 {
