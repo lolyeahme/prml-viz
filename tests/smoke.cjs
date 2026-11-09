@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod,hmc');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod,hmc,ppca');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -769,6 +769,31 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   const R=app.hmc2d(42,.2,20,.15,200),R2=app.hmc2d(42,.32,20,.15,200),R3=app.hmc2d(42,.3,20,.25,200);assert.strictEqual([f(R.acc,2),f(R.macc,2),f(R.hj,2),f(R.mj,2),f(R2.acc,2),f(R3.acc,2),f(R3.hj,2)].join(),'0.87,0.70,1.08,0.44,0.00,0.93,0.19');
   const st=a=>{const m=a.reduce((s,v)=>s+v,0)/a.length;return f(m,3)+'±'+f(Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1)),3)};assert.strictEqual([st(app.hmcChainRuns(42,3,1,1000,40)),st(app.hmcChainRuns(42,3,10,1000,40)),st(app.hmcChainRuns(42,4,1,1000,40)),st(app.hmcChainRuns(42,4,20,1000,40)),st(app.hmcChainRuns(42,0,1,1000,40)),st(app.hmcChainRuns(42,0,10,1000,40))].join(),'-1.016±0.535,-0.853±0.164,-3.160±2.108,-0.962±0.232,-0.921±0.027,-0.921±0.044')}
  assert.strictEqual(app.quizBank.hmc.map(q=>q.correct).join(),'1,1,2,1,1');
+}
+
+// ---- Probabilistic PCA and kernel PCA module (notes 12-018 to 12-053).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d);
+ // The ML solution maximises the likelihood (12.44): perturbing W or sigma^2 lowers it, flipping W (R = -1) does not change it; C equals S when D = 2, M = 1.
+ for(const sig of[.2,.4,1]){const X=app.ppData(42,sig).map(d=>d.x),M=app.ppML(X),L0=app.ppLogLik(X,M.W,M.s2);near(app.ppLogLik(X,M.W.map(v=>-v),M.s2),L0,1e-9,'rotation');
+  for(const [dw,ds,th] of[[1.03,1,0],[.97,1,0],[1,1.05,0],[1,.95,0],[1,1,.05],[1,1,-.05]]){const c=Math.cos(th),s=Math.sin(th),W=[dw*(c*M.W[0]-s*M.W[1]),dw*(s*M.W[0]+c*M.W[1])];assert(app.ppLogLik(X,W,M.s2*ds)<L0,'ML is a maximum')}
+  const C=[[M.W[0]**2+M.s2,M.W[0]*M.W[1]],[M.W[0]*M.W[1],M.W[1]**2+M.s2]];[[0,0],[0,1],[1,1]].forEach(([i,j])=>near(C[i][j],M.S[i][j],1e-12,'C = S'))}
+ // Posterior mean shrinks the PCA projection by |W|^2 / (|W|^2 + s2) and tends to it as s2 -> 0; posterior variance is s2 / M.
+ {const X=app.ppData(42,.4).map(d=>d.x),M=app.ppML(X),u=M.W.map(v=>v/Math.hypot(...M.W)),x=X[3],t=(x[0]-M.m[0])*u[0]+(x[1]-M.m[1])*u[1],P=app.ppPost(M.W,M.s2,M.m,x),w2=M.W[0]**2+M.W[1]**2;near(P.m*Math.sqrt(w2),t*w2/(w2+M.s2),1e-12,'shrink');near(P.v,M.s2/(w2+M.s2),1e-12,'post var');near(app.ppPost(M.W,1e-12,M.m,x).m*Math.sqrt(w2),t,1e-9,'sigma to 0')}
+ // EM (12.58)-(12.59) converges to the first principal axis and the error to lambda_2, decreasing every step.
+ for(const sig of[.2,.4,1]){const X=app.ppData(42,sig).map(d=>d.x),s=app.ppStats(X),th=Math.atan2(s.u2[1],s.u2[0])+.17,E=app.ppEM(X,[Math.cos(th),Math.sin(th)],40),H=E.hist;near(app.ppAngle(H[40].W,s.u1),0,1e-6,'EM axis');near(H[40].err,s.l2,1e-9,'EM error');for(let i=1;i<H.length;i++)assert(H[i].err<=H[i-1].err+1e-12,'EM decreases')}
+ // Kernel PCA: the Jacobi solver reproduces A v = lambda v; centred kernel rows sum to 0; projections of training points equal the scaled eigenvectors, have variance lambda and are uncorrelated.
+ {const D=app.kpData(42),F=app.kpFit(D,.1,8);F.Kc.forEach(r=>near(r.reduce((a,b)=>a+b,0),0,1e-10,'centred'));const E=app.kpEig(F.Kc);for(let i=0;i<3;i++){const v=E.vecs[i];F.Kc.forEach((r,n)=>near(r.reduce((a,b,m)=>a+b*v[m],0),E.vals[i]*v[n],1e-9,'eigen'))}
+  const Y=[0,1,2].map(i=>D.map(q=>app.kpProj(F,q.x,i)));Y.forEach((y,i)=>{near(y.reduce((a,b)=>a+b,0),0,1e-9,'mean 0');near(y.reduce((a,b)=>a+b*b,0)/90,F.lam[i],1e-9,'variance = lambda');y.forEach((v,n)=>near(v,F.lam[i]*90*F.A[i][n],1e-9,'projection'))});near(Y[0].reduce((a,b,n)=>a+b*Y[1][n],0),0,1e-9,'uncorrelated');
+  const A=[[4,1,0],[1,3,1],[0,1,2]],Q=app.kpEig(A);near(Q.vals.reduce((a,b)=>a+b,0),9,1e-12,'trace')}
+ // Lesson numbers.
+ {const row=sig=>{const X=app.ppData(42,sig).map(d=>d.x),M=app.ppML(X);return[f(M.l1,3),f(M.l2,3),M.W.map(v=>f(v,3)).join('/'),f(M.W[0]**2+M.W[1]**2,3),f((M.l1-M.l2)/M.l1,3)].join(' ')};assert.strictEqual([row(.4),row(1)].join(),'2.152 0.141 1.239/0.691 2.011 0.935,3.096 0.882 1.309/0.708 2.214 0.715');
+  const em=(sig,n)=>{const X=app.ppData(42,sig).map(d=>d.x),s=app.ppStats(X),th=Math.atan2(s.u2[1],s.u2[0])+10*Math.PI/180,E=app.ppEM(X,[Math.cos(th),Math.sin(th)],8);return E.hist.slice(0,n).map(h=>f(app.ppAngle(h.W,s.u1),2)+'/'+f(h.err,4)).join(' ')+' '+f(s.l2,4)};assert.strictEqual(em(.4,4),'80.00/2.0913 20.35/0.3840 1.39/0.1419 0.09/0.1407 0.1407');assert.strictEqual(em(1,5).split(' ')[4].split('/')[0],'2.14');
+  const D=app.kpData(42),kp=c=>{const F=app.kpFit(D,c,8),tot=F.lam.reduce((s,v)=>s+Math.max(0,v),0);return[f((F.lam[0]+F.lam[1])/tot,3),F.lam.filter(v=>v>F.lam[0]*.01).length].join('/')},F=app.kpFit(D,.1,8);
+  assert.strictEqual(F.lam.slice(0,4).map(v=>f(v,4)).join(' ')+' '+[kp(.1),kp(.5),kp(.02)].join(' '),'0.2320 0.2246 0.0474 0.0450 0.588/16 0.860/8 0.255/43');
+  const ym=k=>[0,1,2].map(g=>{const v=D.filter(q=>q.k===g).map(q=>app.kpProj(F,q.x,k));return f(v.reduce((s,x)=>s+x,0)/v.length,2)}).join('/');assert.strictEqual([ym(0),ym(1)].join(' '),'-0.49/-0.16/0.64 0.46/-0.64/0.18');[2,3,4].forEach(k=>ym(k).split('/').forEach(v=>assert(Math.abs(+v)<.03,'later components centred')))}
+ assert.strictEqual(app.quizBank.ppca.map(q=>q.correct).join(),'1,1,2,1,1');
 }
 
 // ---- Graphical models module.
