@@ -55,7 +55,7 @@ function inspect() {
   const launch = process.env.PRML_CHROMIUM ? { executablePath: process.env.PRML_CHROMIUM } : {};
   const browser = await chromium.launch(launch);
   const failures = [];
-  let pages = 0, stepChecks = 0, derivationChecks = 0, networkRequests = 0;
+  let pages = 0, stepChecks = 0, derivationChecks = 0, aidChecks = 0, networkRequests = 0;
   for (const [width, height] of viewports) for (const scheme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme });
     pages++;
@@ -73,6 +73,19 @@ function inspect() {
       for (const p of await page.evaluate(inspect)) failures.push(`${where}: ${p}`);
       stepChecks++;
       if (shotsDir && scheme === 'light' && width !== 1024) await page.screenshot({ path: path.join(shotsDir, `${module}-${step + 1}-${width}.png`), fullPage: true });
+    }
+    // Beginner aids: every guided-tour sentence and the full hand-calculation table lay out without problems.
+    const aidSteps = await page.evaluate(() => Object.entries(PRML.aids).flatMap(([m, A]) => A.map((a, s) => a ? [m, s, a.tour ? a.tour.length : 0, !!a.calc] : null).filter(Boolean)));
+    for (const [module, step, n, calc] of aidSteps) {
+      await page.evaluate(([m, s]) => { PRML.selectStep(m, s); }, [module, step]);
+      for (let i = 0; i < n; i++) {
+        if (i === 0) await page.click('[data-aid="tour-start"]'); else await page.click('[data-aid="tour-next"]');
+        const where = `${width}x${height} ${scheme} ${module} step ${step + 1} tour ${i + 1}`;
+        for (const p of await page.evaluate(inspect)) failures.push(`${where}: ${p}`);
+        if (await page.evaluate(() => { const a = document.querySelector('.aid'); return !a || a.scrollWidth > a.clientWidth + 1; })) failures.push(`${where}: aid box overflows`);
+        aidChecks++;
+      }
+      if (calc) { await page.click('[data-aid="calc-all"]'); if (await page.evaluate(() => { const t = document.querySelector('.aid-table'); return !t || t.closest('.aid').scrollWidth > t.closest('.aid').clientWidth + 1; })) failures.push(`${width}x${height} ${scheme} ${module} step ${step + 1}: hand-calculation table overflows`); aidChecks++; }
     }
     // Derivation panel: every formula fits its column (long formulas wrap after relations and operators instead of scrolling).
     for (const module of modules) {
@@ -174,5 +187,5 @@ function inspect() {
 
   if (networkRequests) failures.push(`${networkRequests} network requests attempted`);
   if (failures.length) { console.error(failures.join('\n')); console.error(`FAIL: ${failures.length} problems`); process.exit(1); }
-  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, derivationChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
+  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, derivationChecks, aidChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
 })().catch(e => { console.error(e); process.exit(1); });

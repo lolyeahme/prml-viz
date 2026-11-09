@@ -209,6 +209,14 @@ blrPhi 给出基向量：'line' 为 (1, x)；'gauss' 为 9 个高斯基（中心
 
 T = 1000，β_t 从 1e−4 线性增加到 0.02（资料第 41 页），DD_BETA[t] 与 DD_ABAR[t] 下标从 1 开始，DD_ABAR[0] = 1。数据是螺旋上的 40 个高斯分量（标准差 0.05，等权），ddData 用偏移 6101 抽 400 个点。ddForward 用偏移 6203 逐步加噪并保存每一步；ddNoise1d 用偏移 6301 模拟一维链的噪声部分（x_t = √ᾱ_t x0 + n_t）；ddWrongStd 把“标准差直接相加”推广到整条链。ddPost 给出后验的均值、方差与两个权重。ddPostMean 按混合分布精确计算 E[x0｜x_t]，ddEps 由它得到理想网络 ε*；ddTrain 用偏移 6407 的噪声给出训练视图与损失；ddSample 用偏移 6509 按第 32、42 页的公式反向采样（σ_t² = β̃_t，乘以倍数 λ）并保存每一步；ddSpread 是到最近分量中心的均方根距离。
 
+## 入门辅助
+
+src/app.js 末尾 NAV_ORDER 之前是入门辅助：`aids[module][step]` 为 `{level, gist, analogy, myth, pre, tour, calc}`，`prereqs[key]` 是共用的前置知识卡（`go:[module, step]` 指向讲过它的步骤）。renderLesson 在标题下插入 aidHTML()。
+
+跟我看：tourGo(i) 把参数设为 `{...defaults, ...tour[i].setup}`、种子设为 42，调用 updateExperiment()，并让图例和读数中包含 `look` 关键词的项闪烁（aidPulse）。手算一遍：`calc(p)` 返回 `{title, head, rows, note}`，由当前参数实时计算，updateExperiment() 里的 refreshAidCalc() 负责刷新；`state.aid.shown` 控制已揭开的行数。点击由主点击处理函数先交给 aidClick(b)。
+
+state.aid 在切换模块或步骤时重置。新加辅助时，跟我看里写出的数字要在 tests/smoke.cjs 的“Beginner aids”块中断言。
+
 ## 随机性与状态
 
 使用有种子的伪随机采样，方便固定样本比较参数。换样本是显式操作。选择题状态存于页面内存，手动完成标记等状态通过 localStorage 保存。各参数事件应只更新当前实验，不触发教学导航。
