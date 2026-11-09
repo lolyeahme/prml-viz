@@ -1282,7 +1282,10 @@ function svmPlot(){
  h+=line(X,Y,s.w[0],s.w[1],-1-s.b,muted,1.4,'5 4')+line(X,Y,s.w[0],s.w[1],1-s.b,muted,1.4,'5 4')+line(X,Y,s.w[0],s.w[1],-s.b,ink,2.4,'');
  h+=pts2(X,Y,s.pts);
  s.pts.forEach((q,i)=>{if(step===2&&s.z[i]<0)h+=ring(X,Y,q,red,10.5);if(s.sv[i])h+=ring(X,Y,q,ink)});
- if(step===1)s.pts.forEach((q,i)=>{if(s.sv[i])h+='<text class="tick-label" x="'+fmt(X(q.x)+10,2)+'" y="'+fmt(Y(q.y)-9,2)+'" fill="'+ink+'">a='+fmt(s.a[i],2)+'</text>'});
+ // Label each support vector with its a_n; try four corners so that labels of nearby points do not collide.
+ if(step===1){const boxes=[];s.pts.forEach((q,i)=>{if(!s.sv[i])return;const txt='a='+fmt(s.a[i],2),w=txt.length*6.6,px=X(q.x),py=Y(q.y);
+  const c=[[10,-9,0],[10,17,0],[-10,-9,1],[-10,17,1]].map(([dx,dy,end])=>({x:px+dx,y:py+dy,end,l:end?px+dx-w:px+dx,t:py+dy-11})).find(o=>boxes.every(b=>o.l+w<b.l||b.l+w<o.l||o.t+13<b.t||b.t+13<o.t))||{x:px+10,y:py-9,end:0,l:px+10,t:py-20};
+  boxes.push(c);h+='<text class="tick-label" x="'+fmt(c.x,2)+'" y="'+fmt(c.y,2)+'"'+(c.end?' text-anchor="end"':'')+' fill="'+ink+'">'+txt+'</text>'})}
  h+='</g>';
  legend=classLegend+legendItem(T`分界线 $y(\mathbf x)=0$`,ink)+legendItem(T`间隔边界 $y(\mathbf x)=\pm1$`,muted,'dashed')+legendItem('支持向量（圆圈）',ink,'dashed');
  const nsv=s.sv.filter(Boolean).length,N=s.pts.length;
@@ -3022,7 +3025,7 @@ function rvmPlot(){
   const A=panelFrame(0,0,pw,Hh,-.05,1.05,-1.8,1.8,'x','第 '+k+' 次迭代后的拟合','rvm-clip-a'),B=panelFrame(pw+gap,0,pw,Hh,-.05,1.05,-4,11,'基函数中心 xᵢ','每个基函数的 ln αᵢ','rvm-clip-b');
   h+=A.h+'<g clip-path="'+A.clip+'">'+draw(A.X,A.Y)+'</g>';
   h+=B.h+'<g clip-path="'+B.clip+'">'+polyline([[B.X(-.05),B.Y(Math.log(RVM_PRUNE))],[B.X(1.05),B.Y(Math.log(RVM_PRUNE))]],red,1.4,'6 4');
-  H.alpha.forEach((a,i)=>{if(i===0)return;const x=D[i-1].x;if(Number.isFinite(a))h+=polyline([[B.X(x),B.Y(-4)],[B.X(x),B.Y(Math.log(a))]],purple,1.4).replace('/>',' stroke-opacity=".5"/>')+dot(fmt(B.X(x),1),fmt(B.Y(Math.log(a)),1),3.6,purple);else h+='<text x="'+fmt(B.X(x),1)+'" y="'+fmt(B.Y(10.2),1)+'" text-anchor="middle" style="font-size:11px;fill:'+muted+'">×</text>'});
+  H.alpha.forEach((a,i)=>{if(i===0)return;const x=D[i-1].x;if(Number.isFinite(a))h+=polyline([[B.X(x),B.Y(-4)],[B.X(x),B.Y(Math.log(a))]],purple,1.4).replace('/>',' stroke-opacity=".5"/>')+dot(fmt(B.X(x),1),fmt(B.Y(Math.log(a)),1),3.6,purple);else{const cx=B.X(x),cy=B.Y(10.2)-4;h+='<path d="M'+fmt(cx-3.5,1)+' '+fmt(cy-3.5,1)+'L'+fmt(cx+3.5,1)+' '+fmt(cy+3.5,1)+'M'+fmt(cx-3.5,1)+' '+fmt(cy+3.5,1)+'L'+fmt(cx+3.5,1)+' '+fmt(cy-3.5,1)+'" stroke="'+muted+'" stroke-width="1.4" fill="none"/>'}});
   h+='</g>';
   legend=legendItem('当前预测均值与红圈中仍保留的基函数',purple)+legendItem(T`$\ln\alpha_i$（× 表示已趋于无穷、被剪掉）`,purple,'point')+legendItem(T`剪掉的门槛 $\alpha=10^4$`,red,'dashed');
   r=readout('迭代次数 / 保留的基函数（共 31 个，含偏置）',T`${k}\ /\ ${H.act}`)+readout(T`$\beta$`,fmt(H.beta,2))+readout(T`对数证据（收敛时 ${fmt(F.last.lnEv,3)}）`,fmt(H.lnEv,3));
@@ -3829,6 +3832,136 @@ aids.nn=[null,null,
     ['偏导',T`$\partial E/\partial v=\delta_kz$`,F(dk*z)],['偏导',T`$\partial E/\partial c=\delta_k$`,F(dk)],['偏导',T`$\partial E/\partial w=\delta_jx$`,F(dj*x)],['偏导',T`$\partial E/\partial b=\delta_j$`,F(dj)]],
    note:T`每个偏导都是“后一层的 $\delta$ × 这条连线输入端的值”，偏置的输入看作 $1$。这张表不随滑块变化。`}}},
  null,null];
+prereqs.kernel={title:'核函数是什么',body:[T`核函数 $k(x,x')$ 给出两个输入有多相似。本站用高斯核 $k(x,x')=\exp\bigl(-(x-x')^2/(2\ell^2)\bigr)$：两点重合时为 $1$，相距 $\ell$ 时约 $0.61$，相距 $3\ell$ 时只剩约 $0.011$。`,T`$\ell$ 叫长度尺度，决定“多远算远”。`],go:['gp',0]};
+prereqs.evidence={title:'边缘似然（证据）',body:[T`把模型里的参数按先验“平均掉”之后，这组训练数据出现的概率 $p(\mathbf t)$，叫边缘似然，也叫证据。`,T`它只用训练数据打分，却会自动惩罚太灵活的模型：太灵活的模型能解释的数据集太多，分到每一个上的概率就少。`],go:['blr',3]};
+aids.gp=[null,
+ {level:'难',gist:T`预测曲线是 $N$ 座小山的和：每个训练点上放一座形状相同的山 $k(x,x_n)$，只调它的高低 $a_n$。不用再求权重 $\mathbf w$，只要解出 $N$ 个系数 $a_n$。`,
+  analogy:T`像在沙盘上堆土：每个训练点上堆一座同样形状的小山，有的堆高，有的挖成坑（$a_n<0$）。所有山叠在一起，就是预测曲线。$\ell$ 决定每座山多宽，$\lambda$ 决定曲线能不能不完全穿过训练点。`,
+  myth:T`以为 $a_n$ 就是标签 $t_n$。$a_n$ 是解方程 $(\mathbf K+\lambda\mathbf I)\mathbf a=\mathbf t$ 得到的：本页标签都在 $-1$ 到 $1$ 附近，但 $\lambda=0.0001$ 时 $a_n$ 从 $-21.74$ 到 $17.92$，一正一负交替出现。`,
+  pre:['kernel'],
+  tour:[
+   {say:T`默认 $\lambda=0.0631$：图中细线是每一座小山 $a_nk(x,x_n)$，粗线是它们的和。最大的 $|a_n|$ 是 $3.05$，训练误差 $0.010$，验证误差 $0.112$。`,setup:{},look:['各项','核回归'],expect:['0.0631','3.05','0.010','0.112']},
+   {say:T`把 $\lambda$ 降到 $0.0001$：曲线几乎穿过每个训练点，训练误差 $0.000$。代价是小山高得离谱（最大 $|a_n|=21.74$），一正一负互相抵消，验证误差升到 $0.236$。这是过拟合。`,setup:{logsn:-2},look:['系数','训练 / 验证误差'],expect:['21.74','0.000','0.236']},
+   {say:T`把 $\lambda$ 加到 $1$：每座山都很矮（最大 $|a_n|=0.43$），曲线被压低，训练误差 $0.057$、验证误差 $0.127$。这是欠拟合。`,setup:{logsn:0},look:['系数','训练 / 验证误差'],expect:['0.43','0.057','0.127']},
+   {say:T`$\lambda$ 回到默认，把 $\ell$ 缩到 $0.02$：每座山变得很窄，训练点之间的曲线掉回 $0$，验证误差 $0.249$。`,setup:{logell:-1.7},look:['核回归'],expect:['0.95','0.002','0.249']},
+   {say:T`把 $\ell$ 放大到 $0.5$：山很宽，弯不出正弦的起伏，训练误差也升到 $0.101$，验证误差 $0.155$。$\ell$ 和 $\lambda$ 都要适中。`,setup:{logell:-.3},look:['核回归'],expect:['10.72','0.101','0.155']}],
+  calc:p=>{const l=10**p.logell,lam=(10**p.logsn)**2,k=Math.exp(-.01/(2*l*l)),A=1+lam,det=A*A-k*k,a1=(A-k*.5)/det,a2=(A*.5-k)/det,kh=Math.exp(-.0025/(2*l*l));
+   return{title:T`两个训练点 $x=0,\ 0.1$，标签 $t=(1,\ 0.5)$；用当前的 $\ell=${fmt(l,3)}$、$\lambda=${fmt(lam,4)}$`,head:['步骤','算式','结果'],
+    rows:[['两点的核值',T`$k(0,0.1)=e^{-0.1^2/(2\ell^2)}$`,T`$${fmt(k,4)}$`],
+     ['行列式',T`$(1+\lambda)^2-k^2$`,T`$${fmt(det,4)}$`],
+     [T`解出 $a_1$`,T`$\dfrac{(1+\lambda)-0.5k}{\text{行列式}}$`,T`$${fmt(a1,3)}$`],
+     [T`解出 $a_2$`,T`$\dfrac{0.5(1+\lambda)-k}{\text{行列式}}$`,T`$${fmt(a2,3)}$`],
+     [T`在 $x=0.05$ 预测`,T`$a_1k(0.05,0)+a_2k(0.05,0.1)$，两个核值都是 $${fmt(kh,4)}$`,T`$${fmt((a1+a2)*kh,3)}$`]],
+    note:a2<0?T`$a_2$ 是负的：第二座山被挖成了坑，用来抵消第一座山在 $x=0.1$ 处多出来的高度。$\lambda$ 越小，这种一正一负越明显。`:T`现在两个系数都是正的：$\lambda$ 较大或 $\ell$ 很短时，两座山互不干扰或被一起压低，不需要互相抵消。`}}},
+ {level:'难',gist:T`不写出函数的公式，而是直接规定“任意两点的函数值有多相关”：两点越近越相关。这样抽出来的每一条曲线都是平滑的。`,
+  analogy:T`像走山路：相邻两步的海拔几乎一样，走远了，海拔就和起点没什么关系了。$\ell$ 就是“多远算远”：$\ell$ 大是平缓的丘陵，$\ell$ 小是崎岖的乱石滩。`,
+  myth:T`以为 $\ell$ 越小曲线越“高”。$\ell$ 只改变起伏的快慢，不改变高度：每一点的标准差始终是 $1$，灰色带的宽度不变。`,
+  pre:['kernel','cov'],
+  tour:[
+   {say:T`$\ell=0.1$：$f(x)$ 和 $f(x+0.1)$ 的相关系数是 $0.607$，相距 $0.1$ 的两点还“记得”彼此一大半，曲线起伏适中。`,setup:{},look:['相关系数','样本函数'],expect:['0.607','0.10']},
+   {say:T`$\ell=0.02$：相关系数降到 $0.000$，相距 $0.1$ 就几乎毫无关系，五条曲线剧烈抖动。`,setup:{logell:-1.7},look:['相关系数'],expect:['0.000','0.020']},
+   {say:T`$\ell=0.25$：相关系数 $0.924$，曲线明显变缓。`,setup:{logell:-.6},look:['相关系数'],expect:['0.924','0.25']},
+   {say:T`$\ell=1$：相关系数 $0.995$，在图的范围内每条曲线几乎只是一段缓缓的弧。注意灰色带始终是 $\pm1.96$，高度没有变。`,setup:{logell:0},look:['1.96','先验标准差'],expect:['0.995','1.00']}],
+  calc:p=>{const l=10**p.logell;return{title:T`当前 $\ell=${fmt(l,3)}$：两点相距 $d$ 时，函数值的相关系数`,head:[T`距离 $d$`,T`$d/\ell$`,T`相关系数 $e^{-d^2/(2\ell^2)}$`],
+   rows:[0,.05,.1,.2,.3,.5].map(d=>[T`$${d}$`,T`$${fmt(d/l,2)}$`,T`$${fmt(Math.exp(-d*d/(2*l*l)),3)}$`]),
+   note:T`相距 $1$ 个 $\ell$ 时相关系数约 $0.61$，$2$ 个 $\ell$ 约 $0.14$，$3$ 个 $\ell$ 只剩约 $0.011$。所以 $\ell$ 就是曲线“记得住”的距离。`}}},
+ null,
+ {level:'难',gist:T`长度尺度 $\ell$ 可以不靠验证集来选：算出“在这个 $\ell$ 下，生成这组训练数据的概率”（边缘似然），选让它最大的 $\ell$。`,
+  analogy:T`像配眼镜：度数不够，细节看不清（$\ell$ 太长，曲线太僵）；度数太深，连灰尘都放大（$\ell$ 太短，连噪声都当成规律）。验光师一档一档地试，挑最清楚的那一档。边缘似然就是这个“清楚程度”的打分，而且只用训练数据。`,
+  myth:T`以为边缘似然一定能选出好模型。它依赖你对噪声的假设：把假设的 $\sigma$ 改成 $0.05$（比真实噪声小），它选出 $\ell=0.089$，验证误差 $0.201$，远不如默认假设下的 $0.072$。`,
+  pre:['evidence'],
+  tour:[
+   {say:T`$\ell=0.1$：$\ln p=-9.29$，验证误差 $0.112$。`,setup:{},look:['当前'],expect:['-9.29','0.112']},
+   {say:T`$\ell=0.02$：太灵活，什么数据都能解释，所以分给这组数据的概率小：$\ln p=-13.92$，验证误差 $0.249$。`,setup:{logell:-1.7},look:['当前'],expect:['-13.92','0.249']},
+   {say:T`$\ell=1$：太僵硬，解释不了这组数据：$\ln p=-19.30$，验证误差 $0.271$。`,setup:{logell:0},look:['当前'],expect:['-19.30','0.271']},
+   {say:T`$\ell=0.25$：蓝线最高处，$\ln p=-6.44$，验证误差 $0.072$。验证误差真正最小的地方在 $\ell=0.28$（$0.071$），两者很接近，但边缘似然没有用到验证数据。`,setup:{logell:-.6},look:['边缘似然最大处','验证误差最小处'],expect:['-6.44','0.072','0.28','0.071']},
+   {say:T`把假设的噪声 $\sigma$ 改成 $0.05$：最高点移到 $\ell=0.089$（$\ln p=-9.54$），验证误差却是 $0.201$。假设噪声太小，模型只好把噪声也当成规律去拟合。`,setup:{logsn:-1.3,logell:-1.05},look:['边缘似然最大处'],expect:['0.089','-9.54','0.201']}],
+  calc:p=>{const ls=[.02,.05,.1,.25,.5,1],R=ls.map(l=>gpFit({...p,logell:Math.log10(l)},state.seed));return{title:T`当前 $\sigma=${fmt(10**p.logsn,3)}$：把 $\ln p$ 拆成两项`,head:[T`$\ell$`,T`拟合项 $-\frac12\mathbf t^{\mathsf T}\mathbf C_N^{-1}\mathbf t$`,T`复杂度项 $-\frac12\ln|\mathbf C_N|$`,T`$\ln p$`],
+   rows:ls.map((l,i)=>[T`$${l}$`,T`$${fmt(R[i].fit,2)}$`,T`$${fmt(R[i].complexity,2)}$`,T`$${fmt(R[i].evidence,2)}$`]),
+   note:T`$\ell$ 短时模型灵活，拟合项好，但复杂度项低（它能解释太多种数据）；$\ell$ 长时复杂度项高，拟合项却急剧变差。两项之和最大处就是蓝线最高点。$\ln p$ 里还有常数 $-\frac N2\ln2\pi$。“拟合 + 复杂度”的说法是常见解释，笔记中没有展开。`}}}];
+aids.svm=[null,
+ {level:'难',gist:T`最大间隔的分界线只由离它最近的几个点决定，这几个点叫支持向量。其余的点挪动一下、甚至删掉，分界线都不变。`,
+  analogy:T`在两群人之间修一条尽量宽的路：路的两条边线只会碰到站在最前排的几个人。后排的人往后站多远，都不影响路修在哪里。这几个“顶住边线”的人就是支持向量。`,
+  myth:T`以为每个样本都参与决定分界线。默认数据 $28$ 个点里只有 $3$ 个 $a_n>0$，其余 $25$ 个点的 $a_n=0$，对分界线毫无贡献。`,
+  tour:[
+   {say:T`默认数据：只有 $3$ 个支持向量（带圆圈的点）。$\|\mathbf w\|=1.097$，间隔 $1/\|\mathbf w\|=0.912$，而且 $\sum a_n=1.203$ 正好等于 $\|\mathbf w\|^2$。`,setup:{},look:['支持向量','间隔'],expect:['1.097','0.912','1.203']},
+   {say:T`把两类中心拉近到 $2.6$：路变窄，间隔只有 $0.477$。支持向量还是 $3$ 个，但“顶得更用力”：$\sum a_n$ 涨到 $4.404$。`,setup:{sep:2.6},look:['间隔','支持向量'],expect:['0.477','4.404']},
+   {say:T`拉开到 $4.5$：间隔 $1.395$，支持向量只剩 $2$ 个，$\sum a_n=0.514$。`,setup:{sep:4.5},look:['支持向量'],expect:['1.395','0.514']},
+   {say:T`拉开到 $5$：间隔 $1.637$，仍是 $2$ 个支持向量。不管数据怎样变，分界线始终只由最前排的少数几个点决定。`,setup:{sep:5},look:['支持向量'],expect:['1.637','0.373']}]},
+ null,null,
+ {level:'难',gist:T`把“两点的内积”换成“两点的相似度” $k(\mathbf x,\mathbf x')$，在原平面上直线就变成了曲线。高斯核的 $\ell$ 决定分界线能弯得多细。`,
+  analogy:T`在每个支持向量上插一面小旗，旗的影响范围是 $\ell$。平面上某处判给哪一类，看附近哪一类的旗“声音更大”（$\sum_na_nt_nk(\mathbf x,\mathbf x_n)$ 的正负）。$\ell$ 太小，每面旗只管脚下一小块，分界线就绕着训练点打转。`,
+  myth:T`以为训练准确率 $100\%$ 就是最好的。$\ell=0.1$ 时训练全对，新样本却只有 $86.5\%$；$\ell=0.5$ 时训练 $93.3\%$，新样本反而有 $94.5\%$。`,
+  pre:['kernel'],
+  tour:[
+   {say:T`$\ell=0.5$、$C=1$：$60$ 个点中 $31$ 个支持向量，训练准确率 $93.3\%$，$400$ 个新样本上 $94.5\%$。`,setup:{},look:['支持向量','准确率'],expect:['31','93.3','94.5']},
+   {say:T`$\ell=0.1$：每面旗只管一小块，$59$ 个点都成了支持向量，分界线绕着点打转。训练 $100\%$，新样本降到 $86.5\%$：过拟合。`,setup:{logell:-1},look:['支持向量','准确率'],expect:['59','100.0','86.5']},
+   {say:T`$\ell=2$：每面旗管得很远，分界线变得很圆滑，$40$ 个支持向量，训练 $95.0\%$，新样本 $94.5\%$。`,setup:{logell:.3},look:['准确率'],expect:['40','95.0','94.5']},
+   {say:T`回到 $\ell=0.5$，把 $C$ 加到 $100$（不许越界）：支持向量减到 $18$ 个，训练全对，新样本却降到 $90.8\%$。$C$ 太大也会过拟合。`,setup:{logC:2},look:['支持向量','准确率'],expect:['18','100.0','90.8']}]}];
+aids.rvm=[null,
+ {level:'难',gist:T`每个基函数都有自己的旋钮 $\alpha_i$（权重先验的精度）。反复用证据更新，大多数 $\alpha_i$ 越来越大，直到无穷：这等于把这个权重钉死在 $0$，相当于把这个基函数剪掉。`,
+  analogy:T`像精简一个团队：每轮考核后，没有独特贡献的人被要求“少说话”（$\alpha_i$ 变大），最后完全不说话（剪掉）。留下的少数人（相关向量）照样能把事情做完。`,
+  myth:T`以为剪掉基函数会让模型变差。从第 $0$ 次的 $31$ 个剪到第 $300$ 次的 $5$ 个，对数证据反而从 $-12.105$ 升到 $-3.063$。`,
+  pre:['evidence'],
+  tour:[
+   {say:T`第 $0$ 次：所有 $\alpha_i=1$，$31$ 个基函数全部保留，对数证据 $-12.105$。`,setup:{it:0},look:['保留的基函数','对数证据'],expect:['31','-12.105']},
+   {say:T`第 $5$ 次：已经有 $8$ 个越过红线被剪掉，剩 $23$ 个，对数证据升到 $-4.692$。`,setup:{it:5},look:['保留的基函数','门槛'],expect:['23','-4.692']},
+   {say:T`第 $10$ 次：剩 $15$ 个，对数证据 $-4.160$。`,setup:{it:10},look:['保留的基函数'],expect:['15','-4.160']},
+   {say:T`第 $30$ 次：只剩 $8$ 个，对数证据 $-3.065$，已经接近最终值。`,setup:{it:30},look:['保留的基函数','对数证据'],expect:['30','-3.065']},
+   {say:T`第 $300$ 次：剩 $5$ 个，对数证据 $-3.063$。后面这 $270$ 次几乎不再提高证据，主要是把已经没用的 $\alpha_i$ 继续推向无穷。`,setup:{it:300},look:['保留的基函数'],expect:['300','-3.063']}]},
+ {level:'难',gist:T`有限的 $\alpha$ 会把数据的分布沿 $\boldsymbol\varphi$ 方向拉长。概率总量不变，拉长后旁边就变薄。目标 $\mathbf t$ 不在 $\boldsymbol\varphi$ 方向上时，拉长只会让 $p(\mathbf t)$ 变小，于是 $\alpha\to\infty$，这个基函数被剪掉。`,
+  analogy:T`像擀一块分量固定的面团：往 $\boldsymbol\varphi$ 方向擀长，这个方向的面多了，两旁的面就薄了。$\mathbf t$ 站在两旁时，擀面只会让它脚下的面更薄。`,
+  myth:T`以为多加一个基函数，总能把数据解释得更好。$\boldsymbol\varphi$ 指向 $120^\circ$ 时，用上它（$\ln\alpha=0$）$\ln p(\mathbf t)=-3.365$，反而比不用它（$\alpha=\infty$）的 $-2.835$ 更低。`,
+  pre:['cov'],
+  tour:[
+   {say:T`$\boldsymbol\varphi$ 指向 $120^\circ$，和 $\mathbf t$ 差 $97^\circ$。$\ln\alpha=0$ 时红色椭圆沿 $\boldsymbol\varphi$ 拉长，$\ln p(\mathbf t)=-3.365$，比青色圆（$\alpha=\infty$）的 $-2.835$ 低。`,setup:{th:120,la:0},look:['基向量','当前'],expect:['-3.365','-2.835']},
+   {say:T`把 $\ln\alpha$ 加到 $3$：椭圆接近圆，$\ln p(\mathbf t)=-2.880$。$\alpha$ 越大越接近 $-2.835$，但永远超不过，所以最优是剪掉。`,setup:{th:120,la:3},look:['最优'],expect:['-2.880','剪掉']},
+   {say:T`$\boldsymbol\varphi$ 转到 $23^\circ$，和 $\mathbf t$ 几乎同向：$\ln\alpha=0$ 时 $\ln p(\mathbf t)=-2.257$，比 $-2.835$ 高。拉长有帮助，最优 $\ln\alpha=-0.17$，保留。`,setup:{th:23,la:0},look:['最优','目标向量'],expect:['-2.257','-0.17']},
+   {say:T`$\boldsymbol\varphi$ 转到 $60^\circ$（差约 $37^\circ$）：最优 $\ln\alpha=0.57$，$\ln p(\mathbf t)=-2.647$，仍然保留。`,setup:{th:60,la:.6},look:['最优'],expect:['0.57','-2.647']},
+   {say:T`转到 $90^\circ$：又被剪掉了。读数里 $q^2=1.00$ 小于 $s=2.00$；下一步会说明，这正是“留下还是剪掉”的判断标准。`,setup:{th:90,la:0},look:['最优'],expect:['1.00','2.00','剪掉']}]},
+ {level:'难',gist:T`把证据里只和 $\alpha_i$ 有关的部分画成曲线 $\lambda(\alpha_i)$，看最高点在哪：$q_i^2>s_i$ 时最高点在有限处，基函数保留；$q_i^2\le s_i$ 时曲线一路上升到无穷远，基函数剪掉。`,
+  analogy:T`像决定要不要留一个人：$q_i^2$ 好比他能解决、而现在没人解决的问题有多少，$s_i$ 好比他和现有成员的能力重叠有多少。独特的贡献超过重叠，就留下；否则就是多余的。`,
+  myth:T`以为 $q_i^2$ 只要是正的，基函数就有用。要和 $s_i$ 比：$q_i^2=1$、$s_i=2$ 时它和别的基函数重叠太多，最优 $\alpha_i=\infty$，仍被剪掉。`,
+  tour:[
+   {say:T`书中图 7.11 左：$q_i^2=4$、$s_i=1$。最高点在 $\ln\alpha_i=-1.0986$（即 $\alpha_i=\frac13$），$\lambda=0.8069$；当前 $\ln\alpha_i=0$ 处只有 $0.6534$。`,setup:{q2:4,s:1},look:['最大值点','当前'],expect:['-1.0986','0.8069','0.6534']},
+   {say:T`$q_i^2=2$：按公式 $\alpha_i=\frac{s_i^2}{q_i^2-s_i}=1$，最高点移到 $\ln\alpha_i=0$，高度降到 $0.1534$。`,setup:{q2:2,s:1},look:['最大值点'],expect:['0.0000','0.1534']},
+   {say:T`$q_i^2=1.2$：$\alpha_i=5$，最高点右移到 $\ln\alpha_i=1.6094$，峰已经很低（$0.0088$）。`,setup:{q2:1.2,s:1},look:['最大值点'],expect:['1.6094','0.0088']},
+   {say:T`$q_i^2=1=s_i$：正好到门槛，最高点跑到无穷远，基函数被剪掉。`,setup:{q2:1,s:1},look:['最大值点'],expect:['+\\infty']},
+   {say:T`书中图 7.11 右：$q_i^2=1$、$s_i=2$。在 $\ln\alpha_i=5$ 处 $\lambda=-0.0034$：曲线在 $0$ 的下方一直上升、逐渐逼近 $0$，没有有限的最高点。`,setup:{q2:1,s:2,la:5},look:['当前'],expect:['-0.0034']}],
+  calc:p=>{const L=la=>{const a=Math.exp(la);return.5*(la-Math.log(a+p.s)+p.q2/(a+p.s))};return{title:T`当前 $q_i^2=${fmt(p.q2,1)}$、$s_i=${fmt(p.s,1)}$：逐点算 $\lambda=\frac12\bigl[\ln\alpha_i-\ln(\alpha_i+s_i)+\frac{q_i^2}{\alpha_i+s_i}\bigr]$`,head:[T`$\ln\alpha_i$`,T`$\alpha_i$`,T`$\lambda$`],
+   rows:[-3,-2,-1,0,1,2,3,5].map(la=>[T`$${la}$`,T`$${fmt(Math.exp(la),3)}$`,T`$${fmt(L(la),4)}$`]),
+   note:p.q2>p.s?T`$q_i^2>s_i$：最大值在 $\alpha_i=\frac{s_i^2}{q_i^2-s_i}=${fmt(p.s*p.s/(p.q2-p.s),3)}$，表中 $\lambda$ 先升后降。`:T`$q_i^2\le s_i$：表中 $\lambda$ 一路上升、逼近 $0$，没有有限的最大值，所以 $\alpha_i=\infty$，剪掉。`}}},
+ null];
+aids.pgm=[null,null,
+ {level:'难',gist:T`三个变量连成一串时，中间的 $c$ 被观察到会怎样？共同原因、链条：观察 $c$ 把 $a$、$b$ 的联系切断。共同结果正相反：观察 $c$ 把原本无关的 $a$、$b$ 连了起来。`,
+  analogy:T`共同原因：下雨（$c$）让地面湿（$a$），也让行人打伞（$b$）。不知道下没下雨时，看到打伞就会猜地面湿；已经知道下雨了，打不打伞就不再提供新信息。共同结果：电池没电（$a$）和油箱没油（$b$）本来无关，但知道车发动不了（$c$）之后，查到电池是好的，就更怀疑没油。`,
+  myth:T`以为观察的变量越多，变量之间就越独立。头对头正相反：$c$ 未观察时 $a$、$b$ 的“差”为 $0$，观察 $c$ 后变成 $0.428$。`,
+  tour:[
+   {say:T`先看左列（尾对尾，共同原因）上行：$c$ 未观察，“差” $=0.375$，知道 $b$ 能帮你判断 $a$。`,setup:{},look:['上行']},
+   {say:T`同一列下行：$c$ 已观察（灰色），“差”变成 $0$。$a$、$b$ 的联系全靠 $c$ 传递，知道了 $c$，联系就断了。`,setup:{},look:['尾对尾、头对尾']},
+   {say:T`中间一列（头对尾，链条）也一样：未观察时 $0.409$，观察 $c$ 后为 $0$。`,setup:{},look:['尾对尾、头对尾']},
+   {say:T`右列（头对头，共同结果）反过来：未观察时 $0$，$a$、$b$ 独立；观察 $c$ 后变成 $0.428$，两个原因变得相关。这就是第 2 步的“解释消除”。`,setup:{},look:['头对头']}],
+  calc:()=>{const T0=PGM_TAB,pb1=(1-T0.pc)*T0.bc[0]+T0.pc*T0.bc[1],j11=(1-T0.pc)*T0.ac[0]*T0.bc[0]+T0.pc*T0.ac[1]*T0.bc[1],j10=(1-T0.pc)*T0.ac[0]*(1-T0.bc[0])+T0.pc*T0.ac[1]*(1-T0.bc[1]);
+   return{title:T`尾对尾 $a\leftarrow c\rightarrow b$，本页的概率表：$p(c{=}1)=${T0.pc}$，$p(a{=}1\mid c)=${T0.ac[0]},\ ${T0.ac[1]}$，$p(b{=}1\mid c)=${T0.bc[0]},\ ${T0.bc[1]}$（$c=0,1$）`,head:['要算的量','怎么算','结果'],
+    rows:[[T`$p(b{=}1)$`,T`$${1-T0.pc}\times${T0.bc[0]}+${T0.pc}\times${T0.bc[1]}$`,T`$${fmt(pb1,3)}$`],
+     [T`$p(a{=}1,b{=}1)$`,T`$${1-T0.pc}\times${T0.ac[0]}\times${T0.bc[0]}+${T0.pc}\times${T0.ac[1]}\times${T0.bc[1]}$`,T`$${fmt(j11,3)}$`],
+     [T`$p(a{=}1\mid b{=}1)$`,T`$${fmt(j11,3)}\div${fmt(pb1,3)}$`,T`$${fmt(j11/pb1,3)}$`],
+     [T`$p(a{=}1\mid b{=}0)$`,T`$${fmt(j10,3)}\div${fmt(1-pb1,3)}$`,T`$${fmt(j10/(1-pb1),3)}$`],
+     ['差（未观察 c）',T`$${fmt(j11/pb1,3)}-${fmt(j10/(1-pb1),3)}$`,T`$${fmt(j11/pb1-j10/(1-pb1),3)}$`],
+     ['差（已知 c=1）',T`$p(a{=}1\mid b,c{=}1)=p(a{=}1\mid c{=}1)$，与 $b$ 无关`,T`$0$`]],
+    note:T`已知 $c$ 后，$a$ 只看 $c$ 的脸色，$b$ 再说什么都没用，所以差为零。`}}},
+ null,
+ {level:'难',gist:T`求一个结点的边缘分布，不用把 $3^8=6561$ 种组合都加一遍：从左往右、从右往左各传一遍“消息”，每一步只处理相邻两个结点，两边的消息一乘就是答案。`,
+  analogy:T`像排队报数：每个人只把“到我为止的汇总”告诉下一个人，不必每个人都从队头重新数一遍。`,
+  myth:T`以为消息传递只是一种近似。在链上（以及树上）它是精确的：和逐个枚举 $6561$ 种组合的结果相差不到 $10^{-14}$。`,
+  tour:[
+   {say:T`$J=0$：相邻结点之间没有耦合，两端的观察传不过来，中间结点全是 $(0.33,0.33,0.33)$。`,setup:{J:0},look:['耦合强度'],expect:['0.33']},
+   {say:T`$J=1$：影响开始传进来，$p(x_4)=(0.36,0.31,0.33)$，但很弱。`,setup:{J:1},look:['p(x'],expect:['0.36','0.31']},
+   {say:T`$J=2$：$p(x_4)=(0.46,0.19,0.35)$。靠左的结点偏向状态 $1$，靠右的偏向状态 $3$。`,setup:{J:2},look:['p(x'],expect:['0.46','0.19','0.35']},
+   {say:T`$J=5$：相邻结点几乎必须同状态。从左端的状态 $1$ 变到右端的状态 $3$，最省事的是中途直接跳一次，所以 $x_4$ 几乎不取状态 $2$：$p(x_4)=(0.57,0.01,0.42)$。`,setup:{J:5},look:['p(x'],expect:['0.57','0.01','0.42']}],
+  calc:p=>{const c=pgmChain(p.J),e=fmt(Math.exp(-p.J),3);return{title:T`当前 $J=${fmt(p.J,1)}$：从左往右的消息 $\mu_\alpha(x_n)=\sum_{j}\psi(j,x_n)\,\mu_\alpha(x_{n-1})$（相同状态 $\psi=1$，不同 $\psi=e^{-J}=${e}$）`,head:['结点',T`状态 1`,T`状态 2`,T`状态 3`],
+   rows:c.al.map((a,n)=>[T`$x_{${n+1}}$`+(n===0?'（已观察为 1）':n===c.al.length-1?'（已观察为 3）':''),...a.map(v=>T`$${fmt(v,3)}$`)]),
+   note:T`每一行只用上一行的 $3$ 个数，做 $3\times3$ 次乘法。第 $2$ 行是 $(1,\ e^{-J},\ e^{-J})$：从状态 $1$ 出发，保持不变得 $1$，换状态得 $e^{-J}$。再从右往左算一遍，两边相乘、归一化，就得到柱状图里的边缘分布。`}}}];
 aids.vi=[
  {level:'难',gist:T`真后验算不出来，就在简单的分布里挑一个 $q$ 去贴近它。$\mathcal L(q)$ 能算，把 $\mathcal L$ 推高，就等于把 $q$ 推近后验。`,
   analogy:T`$\ln p(x)$ 像一根长度固定的绳子，被一个分界点分成 $\mathcal L$ 和 KL 两段。$\mathcal L$ 这段变长，KL 这段就变短；KL 不会是负数，所以 $\mathcal L$ 永远不会超过整根绳子。`,

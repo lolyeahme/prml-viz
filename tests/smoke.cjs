@@ -880,10 +880,11 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   if(a.level==='难')assert(a.tour&&a.tour.length>=3&&a.analogy&&a.myth,m+s+' hard steps need tour, analogy and myth');
   (a.tour||[]).forEach(t=>Object.keys(t.setup).forEach(k=>assert(k in app.defaults[m],m+s+' setup key '+k)));
   app.selectStep(m,s);assert($('learn-pane').innerHTML.includes('class="aid"'));
-  if(a.tour){for(let i=0;i<a.tour.length;i++){app.tourGo(i);assert.strictEqual(app.state.aid.i,i);for(const [k,v] of Object.entries(a.tour[i].setup))assert.strictEqual(app.state.params[m][k],v)}app.tourGo(a.tour.length);assert.strictEqual(app.state.aid.i,-1)}
+  if(a.tour){for(let i=0;i<a.tour.length;i++){app.tourGo(i);assert.strictEqual(app.state.aid.i,i);(a.tour[i].expect||[]).forEach(e=>assert($('readouts').innerHTML.includes(e),m+s+' tour '+i+' readouts should show '+e));for(const [k,v] of Object.entries(a.tour[i].setup))assert.strictEqual(app.state.params[m][k],v)}app.tourGo(a.tour.length);assert.strictEqual(app.state.aid.i,-1)}
   if(a.calc){const c=a.calc(app.state.params[m]);assert(c.rows.length>0&&c.rows.every(r=>r.length===c.head.length),m+s)}
  })}
  assert(lv['难']>=4,'hard-step aids');
+ assert.strictEqual(['tt','ht','hh'].map(k=>app.pgmJunction(k,false).toFixed(3)+'/'+app.pgmJunction(k,true).toFixed(3)).join(),'0.375/0.000,0.409/0.000,0.000/0.428');
  {const G=(sx,sy,rho)=>{const g=app.gaussianGeometry({mx:0,my:0,sx,sy,rho});return [g.axes[0].std,g.axes[1].std].map(v=>v.toFixed(3)).join('/')+'@'+(g.axes[0].angle*180/Math.PI).toFixed(1)+'/'+[g.axes[0].half,g.axes[1].half].map(v=>v.toFixed(3)).join('/')};
   assert.strictEqual([G(2,1,0),G(2,1,.5),G(2,1,.9),G(1,1,.8)].join(' '),'2.000/1.000@0.0/4.895/2.448 2.074/0.835@16.8/5.077/2.044 2.201/0.396@25.1/5.387/0.970 1.342/0.447@45.0/3.284/1.095')}
  assert.strictEqual([1,.5,.1].map(d=>app.infoBinned(1,d).H.toFixed(3)+'/'+(app.infoGaussH(1)-Math.log(d)).toFixed(3)).join(),'1.459/1.419,2.122/2.112,3.722/3.722');
