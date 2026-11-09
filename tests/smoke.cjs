@@ -14,7 +14,7 @@ vm.createContext(context);for(const match of html.matchAll(/<script[^>]*>([\s\S]
 function click(id,data={}){const b=$(id)||new El(id);b.dataset=data;events.click({target:b})}
 function walk(v){if(typeof v==='string')app.rich(v);else if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')Object.entries(v).filter(([k])=>k!=='eq').forEach(([,x])=>walk(x));}
 walk(app.lessons);walk(app.quizBank);walk(app.controlSpecs);walk(app.assemblyConnections);Object.values(app.lessons).flat().forEach(l=>(l.eq||[]).forEach(s=>app.tex(s,true)));Object.values(app.derivations).flat().forEach(([,s,note])=>{app.tex(s,true);app.rich(note)});
-const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm');
+const modules=Object.keys(app.topics);assert.strictEqual(modules.join(),'gaussian,bayes,regression,classification,descent,pca,nn,gmm,gp,svm,pgm,vi,mcmc,kalman,ens,lt,rl,ddpm,blr,info,beta,kde,lincls,rvm,sumprod');
 for(const module of modules)for(let step=0;step<5;step++){
  app.selectStep(module,step);assert($('learn-pane').innerHTML.includes('lesson-example'));assert($('learn-pane').innerHTML.includes('assembly-connection'));assert($('math-view').innerHTML.includes('katex'));const q=app.quizBank[module][step];
  for(let i=0;i<4;i++){events.change({target:{name:'quiz-answer',value:String(i)}});click('check-answer');assert(app.state.answers[q.id].checked);assert($('quiz-pane').innerHTML.includes(i===q.correct?'回答正确':'正确选项是'));count++}
@@ -710,6 +710,31 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual([f(Math.log(app.rvmAlphaOpt(4,1)),4),f(app.rvmLambda(1/3,4,1),4),f(app.rvmLambda(1,1,2),3),f(app.rvmLambda(Math.exp(5),1,2),4)].join(),'-1.0986,0.8069,-0.383,-0.0034')}
  assert.strictEqual(app.quizBank.rvm.map(q=>q.correct).join(),'1,0,1,1,1');
 }
+// ---- Sum-product and max-sum module (notes 8-050 to 8-072).
+{
+ const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
+ const f=(v,d)=>v.toFixed(d),row=q=>q.map(v=>f(v,2)).join('/');
+ const y=app.spData(42);
+ // Chain messages give the same Z and marginals as summing over all 3^8 configurations, with and without a clamped node, for several couplings.
+ for(const J of[0,.7,1.5,3])for(const cl of[null,[3,3],[0,1],[7,2]]){const C=app.spChain(y,J,cl),B=app.spBrute(y,J,cl);near(C.Z/B.Z,1,1e-12,'Z');C.marg.forEach((q,n)=>q.forEach((v,k)=>near(v,B.marg[n][k],1e-12,'chain marginal')));C.marg.forEach(q=>near(q.reduce((s,v)=>s+v,0),1,1e-12,'sums to 1'))}
+ // A clamped node puts all its mass on the clamped state.
+ {const C=app.spChain(y,1.5,[3,3]);assert.strictEqual(row(C.marg[3]),'0.00/0.00/1.00')}
+ // Max-sum with back-tracking finds the brute-force most probable configuration, and its value is ln p~ of that path.
+ for(const J of[0,.5,1.5,3]){const V=app.spViterbi(y,J),B=app.spBrute(y,J,null);assert.strictEqual(V.path.join(''),B.arg.join(''),'viterbi = argmax');near(V.lmax,app.spLogP(y,J,V.path),1e-12,'max value');near(Math.exp(V.lmax)/B.Z,B.pmax,1e-12,'pmax')}
+ // Tree messages give the brute-force Z and marginals of all four variables.
+ {const t=app.spTree(),B=app.spTreeBrute();near(t.Z,B.Z,1e-12,'tree Z');t.marg.forEach((q,i)=>q.forEach((v,k)=>near(v,B.marg[i][k],1e-12,'tree marginal')));t.un.forEach(u=>near(u[0]+u[1],t.Z,1e-12,'every node gives Z'))}
+ // Table 8.1 family: the separate maxima give (0, 0) with p = 0.3 while the joint maximum is (1, 0) with 0.4 at q = 0.
+ {const r=q=>{const t=app.spTable(q);return[t.xs,t.ys,t.bi,t.bj].join('')};assert.strictEqual([0,.05,.15,.25].map(r).join(),'0010,0010,0000,0100');const t=app.spTable(0);near(t.p[0][0]+t.p[0][1],t.px[0],1e-12,'px');near(t.p[0][0]+t.p[1][0],t.py[0],1e-12,'py')}
+ // Lesson numbers.
+ {assert.strictEqual(y.map(v=>f(v,2)).join(' '),'1.37 2.14 1.68 2.20 2.59 3.63 1.80 0.13');
+  const C=app.spChain(y,1.5,null),K=app.spChain(y,1.5,[3,3]);assert.strictEqual([f(C.Z,2),C.marg[3].map(v=>f(v,3)).join(),row(app.spChain(y,0,null).marg[0]),row(C.marg[0])].join(' '),'440.35 0.031,0.744,0.226 0.58/0.40/0.02 0.31/0.68/0.01');
+  assert.strictEqual([4,2,7].map(n=>row(C.marg[n])+'>'+row(K.marg[n])).join(' '),'0.00/0.39/0.60>0.00/0.05/0.95 0.10/0.87/0.04>0.18/0.69/0.13 0.96/0.04/0.00>0.97/0.03/0.00');
+  const t=app.spTree();assert.strictEqual(Object.entries(t.M).map(([k,v])=>k+':'+v.join('/')).join(' ')+' '+t.Z+' '+t.marg.map(m=>f(m[1],4)).join(),'x1fa:1/1 x4fc:1/1 fax2:4/3 fcx2:3/5 x2fb:12/15 fbx3:57/39 x3fb:1/1 fbx2:3/4 x2fa:9/20 x2fc:12/12 fax1:47/49 fcx4:36/60 96 0.5104,0.6250,0.4063,0.6250');
+  const P=J=>{const V=app.spViterbi(y,J),mm=app.spChain(y,J,null).marg.map(q=>q.indexOf(Math.max(...q))+1);return[V.path.join(''),mm.join(''),f(app.spLogP(y,J,V.path),3),f(app.spLogP(y,J,mm),3),f(Math.exp(app.spLogP(y,J,V.path)-app.spLogP(y,J,mm)),2),f(app.spBrute(y,J,null).pmax,4)].join()};
+  assert.strictEqual([P(3),P(1.5),P(.5)].join(' '),'22222221,22222311,11.911,11.227,1.98,0.2133 22223311,22223311,3.980,3.980,1.00,0.1216 22223321,12223321,-0.691,-0.821,1.14,0.0544')}
+ assert.strictEqual(app.quizBank.sumprod.map(q=>q.correct).join(),'1,1,0,1,1');
+}
+
 // ---- Graphical models module.
 {
  const near=(a,b,tol,msg)=>assert(Math.abs(a-b)<=tol,msg+': '+a+' vs '+b);
