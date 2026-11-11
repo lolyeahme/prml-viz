@@ -77,6 +77,7 @@ node tests/smoke.cjs
 | `src/index.template.html` | 页面结构、对话框与构建占位符 |
 | `vendor/katex/` | 从稳定版本保留的数学渲染器、内嵌字体样式与许可 |
 | `scripts/build.cjs` | 无外部依赖的离线构建与一致性检查 |
+| `scripts/probe-controls.cjs` | 实测每一步哪些滑块会改变图形或读数（维护 src/app.js 里的 STEP_CONTROLS；需要 Playwright） |
 | `tests/smoke.cjs` | 针对实际生成 HTML 的数值和交互逻辑回归检查 |
 | `tests/browser.cjs` | 在真实 Chromium 中检查多尺寸、深浅色下的布局、标签重叠、离线与键盘交互 |
 | `AGENTS.md` | 后续 AI 必须遵循的长期开发约束 |
