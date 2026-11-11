@@ -224,6 +224,20 @@ function inspect() {
   assert.strictEqual(await page.$$eval('.topic', e => e.length), 28, 'all topics are in the contents');
   await page.click('.group-head[data-group="0"]');
   assert(await page.isVisible('.topic[data-module="bayes"]'), 'a collapsed group opens on click');
+  // The group of the open topic can be collapsed too, and stays collapsed while moving between its steps.
+  await page.click('.group-head[data-group="2"]');
+  assert(!(await page.isVisible('.topic[data-module="gp"]')), 'the group of the open topic collapses on click');
+  await page.click('#next');
+  assert(!(await page.isVisible('.topic[data-module="gp"]')), 'a collapsed group stays collapsed on the next step');
+  await page.click('.group-head[data-group="2"]');
+  assert(await page.isVisible('.topic[data-module="gp"]'), 'and opens again on a second click');
+  await page.click('.group-head[data-group="2"]');
+  await page.evaluate(() => PRML.selectStep('svm', 0));
+  assert(await page.isVisible('.topic[data-module="svm"]'), 'choosing another topic opens its group again');
+  await page.click('.group-head[data-group="0"]');
+  assert(!(await page.isVisible('.topic[data-module="bayes"]')), 'an opened group closes on a second click');
+  await page.click('.group-head[data-group="0"]');
+  await page.evaluate(() => PRML.selectStep('gp', 0));
   await page.click('.pre-link[data-module="blr"]');
   assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'blr0', 'prerequisite link opens that topic');
   // Every step has its own address; the last position is remembered; an address in the URL wins.
