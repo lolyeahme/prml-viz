@@ -12,7 +12,7 @@
 <div class="app">
  <header class="topbar"><h1>PRML <em>EXPLORER</em></h1><div class="header-tools"><span id="progress" aria-label="学习进度"></span><button id="sources">资料与说明</button><button id="theme" aria-label="切换深色模式" title="切换深色模式"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button></div></header>
  <main class="layout">
-  <nav class="panel navigation" aria-label="学习主题"><h2>学习主题</h2><div id="navigation"></div></nav>
+  <nav class="panel navigation" id="nav-panel" aria-label="学习主题"><h2>学习主题</h2><button id="nav-toggle" aria-controls="navigation" aria-expanded="false"></button><div id="navigation"></div></nav>
   <section class="panel experiment" aria-label="交互实验">
    <div class="experiment-head"><h2 id="experiment-title"></h2><button id="reset">重置实验</button></div>
    <div class="view-bar" role="tablist" aria-label="实验视图"><button id="chart-tab" role="tab" aria-controls="plot-view" aria-selected="true">交互图形</button><button id="math-tab" role="tab" aria-controls="math-view" aria-selected="false" tabindex="-1">公式推演</button></div>
@@ -20,7 +20,7 @@
    <div class="readouts" id="readouts"></div>
    <div class="controls"><div id="basic-controls" class="slider-grid"></div><details id="advanced"><summary>更多参数</summary><div id="advanced-controls" class="slider-grid"></div></details><div class="experiment-actions"><div id="presets"></div><div class="action-right"><button id="observe" hidden>＋ 加入一次观测</button><button id="compare" hidden>模型比较</button><button id="resample">换一组样本</button></div></div></div>
   </section>
-  <aside class="panel learning" aria-label="概念讲解与自测"><div class="learning-tabs" role="tablist" aria-label="学习内容"><button id="learn-tab" role="tab" aria-controls="learn-pane" aria-selected="true">概念讲解</button><button id="quiz-tab" role="tab" aria-controls="quiz-pane" aria-selected="false" tabindex="-1">自测</button><span id="step-count"></span></div><div class="learning-scroll"><section id="learn-pane" role="tabpanel" aria-labelledby="learn-tab"></section><section id="quiz-pane" role="tabpanel" aria-labelledby="quiz-tab" hidden></section></div><div class="lesson-navigation"><button id="previous">上一步</button><button id="understood" title="手动标记已理解本模块">标记已理解</button><button id="next" class="primary">下一步</button></div></aside>
+  <aside class="panel learning" id="learn-panel" aria-label="概念讲解与自测"><div class="learning-tabs" role="tablist" aria-label="学习内容"><button id="learn-tab" role="tab" aria-controls="learn-pane" aria-selected="true">概念讲解</button><button id="quiz-tab" role="tab" aria-controls="quiz-pane" aria-selected="false" tabindex="-1">自测</button><span id="step-count"></span></div><div class="learning-scroll"><section id="learn-pane" role="tabpanel" aria-labelledby="learn-tab"></section><section id="quiz-pane" role="tabpanel" aria-labelledby="quiz-tab" hidden></section></div><div class="lesson-navigation"><button id="previous">上一步</button><button id="understood" title="手动标记已理解本模块">标记已理解</button><button id="next" class="primary">下一步</button></div></aside>
  </main>
 </div>
 <dialog id="data-dialog"><div class="dialog-head"><h2 id="data-title"></h2><button data-close="data-dialog" aria-label="关闭">×</button></div><div id="data-content" class="dialog-body"></div></dialog>
@@ -64,6 +64,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.</pre></details></div></dialog>
+<div id="mini-chart" hidden><svg id="mini-svg" aria-hidden="true"></svg><div class="mini-bar"><button id="mini-back">回到完整的图和滑块</button><button id="mini-fold">收起小图</button></div></div>
 <div id="toast" role="status" hidden></div>
 <script id="math-renderer">/*__KATEX_JS__*/</script>
 <script id="prml-app">/*__APP_JS__*/</script>

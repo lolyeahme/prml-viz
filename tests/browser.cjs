@@ -77,7 +77,7 @@ function inspect() {
     // Beginner aids: every guided-tour sentence and the full hand-calculation table lay out without problems.
     const aidSteps = await page.evaluate(() => Object.entries(PRML.aids).flatMap(([m, A]) => A.map((a, s) => a ? [m, s, a.tour ? a.tour.length : 0, !!a.calc] : null).filter(Boolean)));
     for (const [module, step, n, calc] of aidSteps) {
-      await page.evaluate(([m, s]) => { PRML.selectStep(m, s); }, [module, step]);
+      await page.evaluate(([m, s]) => { PRML.state.aidOpen = true; PRML.selectStep(m, s); }, [module, step]);
       for (let i = 0; i < n; i++) {
         if (i === 0) await page.click('[data-aid="tour-start"]'); else await page.click('[data-aid="tour-next"]');
         const where = `${width}x${height} ${scheme} ${module} step ${step + 1} tour ${i + 1}`;
@@ -183,6 +183,90 @@ function inspect() {
   let reached = false;
   for (let i = 0; i < 6 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement?.id === 'theme'); }
   assert(reached, 'theme toggle reachable with Tab');
+  // ---- Usability pass (2026-11-11).
+  // Visible text never shows raw TeX (a backslash or a dollar sign outside rendered math), and slider labels carry no step notes.
+  const rawText = await page.evaluate(() => {
+    const bad = [], visible = el => { const c = el.cloneNode(true); c.querySelectorAll('.katex').forEach(k => k.remove()); return c.textContent; };
+    const words = /(?<![\\a-zA-Z])(sigma|epsilon|alpha|beta|gamma|lambda|theta|rho|tau|mathbf|mathrm|boldsymbol|frac|sqrt)(?![a-zA-Z])/;
+    for (const m of Object.keys(PRML.topics)) for (let st = 0; st < 5; st++) {
+      PRML.state.aidOpen = true; PRML.selectStep(m, st); PRML.setupExperiment();
+      for (const id of ['readouts', 'legend', 'learn-pane', 'quiz-pane', 'basic-controls', 'advanced-controls', 'presets', 'navigation']) { const t = visible(document.getElementById(id)); if (/\\|\$/.test(t)) bad.push(`${m} ${st + 1} #${id}: ${(t.match(/.{0,20}[\\$].{0,20}/) || [''])[0]}`); }
+      for (const a of document.querySelectorAll('.controls annotation, #readouts annotation, #legend annotation')) if (words.test(a.textContent)) bad.push(`${m} ${st + 1}: TeX command typed without backslash: ${a.textContent.slice(0, 40)}`);
+      const shown = [...document.querySelectorAll('.controls input[type=range]')].map(e => e.dataset.param), keep = PRML.stepKeys(m, st);
+      if (shown.join() !== PRML.controlSpecs[m].map(c => c[0]).filter(k => keep.includes(k)).join()) bad.push(`${m} ${st + 1}: sliders shown ${shown} differ from STEP_CONTROLS ${keep}`);
+      if (/步）/.test(document.querySelector('.controls').textContent)) bad.push(`${m} ${st + 1}: slider label still carries a step note`);
+      if (document.getElementById('advanced').hidden !== !document.querySelector('#advanced-controls input')) bad.push(`${m} ${st + 1}: "more parameters" visibility is wrong`);
+      if (!shown.length && !document.querySelector('.no-controls')) bad.push(`${m} ${st + 1}: no sliders and no note`);
+      // Source references are footnotes: none left inline, and every superscript has its entry.
+      const prose = [...document.querySelectorAll('.lesson-prose, .lesson-example')].map(e => e.textContent).join(' ');
+      if (/笔记 ?\d+-\d+|笔记第 ?\d+/.test(prose)) bad.push(`${m} ${st + 1}: inline source reference left in the text`);
+      const sups = document.querySelectorAll('.lesson-prose sup.cite, .lesson-example sup.cite').length, items = document.querySelectorAll('.lesson-cites li').length;
+      if ((sups > 0) !== (items > 0) || items > sups) bad.push(`${m} ${st + 1}: ${sups} reference marks but ${items} footnotes`);
+    }
+    PRML.state.aidOpen = false; return bad;
+  });
+  for (const t of rawText) failures.push('text: ' + t);
+  // The fast bandwidth curves of the density module equal the direct computation bit for bit, whatever the order of sample sizes.
+  assert(await page.evaluate(() => [700, 710, 690, 300, 1000, 10, 640, 50].every(n => { const a = PRML.kdeCurves(42, n), b = PRML.kdeCurvesDirect(42, n); return a.every((q, i) => Object.is(q.ise, b[i].ise) && Object.is(q.loo, b[i].loo)); })), 'incremental KDE curves equal the direct ones');
+  // Beginner aids: only the one-sentence gist is open at first; the reader's choice to unfold is remembered.
+  await page.evaluate(() => PRML.selectStep('vi', 0));
+  assert.strictEqual(await page.$eval('#aid-more', e => e.open), false, 'aid details start folded');
+  assert(await page.isVisible('.aid-gist'), 'gist stays visible');
+  await page.click('#aid-more > summary');
+  await page.waitForFunction(() => PRML.state.aidOpen);
+  await page.evaluate(() => PRML.selectStep('vi', 2));
+  assert.strictEqual(await page.$eval('#aid-more', e => e.open), true, 'aid details stay unfolded on the next step');
+  await page.click('#aid-more > summary');
+  await page.waitForFunction(() => !PRML.state.aidOpen);
+  // Contents: grouped; only the group of the open topic is expanded; other groups open on demand; prerequisite links work.
+  await page.evaluate(() => PRML.selectStep('gp', 0));
+  assert.deepStrictEqual(await page.$$eval('.nav-group.open .group-head span', e => e.map(x => x.textContent)), ['核方法']);
+  assert.strictEqual(await page.$$eval('.topic', e => e.length), 28, 'all topics are in the contents');
+  await page.click('.group-head[data-group="0"]');
+  assert(await page.isVisible('.topic[data-module="bayes"]'), 'a collapsed group opens on click');
+  await page.click('.pre-link[data-module="blr"]');
+  assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'blr0', 'prerequisite link opens that topic');
+  // Every step has its own address; the last position is remembered; an address in the URL wins.
+  assert.strictEqual(await page.evaluate(() => { PRML.selectStep('svm', 3); return location.hash; }), '#svm/4');
+  await page.goto(url);
+  assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'svm3', 'last position restored');
+  await page.goto(url + '#hmm/2'); await page.reload();
+  assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'hmm1', 'address in the URL wins');
+  await page.evaluate(() => { location.hash = '#rl/5'; });
+  await page.waitForFunction(() => PRML.state.module === 'rl' && PRML.state.step === 4);
+  await page.goto(url + '#nonsense/9'); await page.reload();
+  assert.strictEqual(await page.evaluate(() => PRML.state.module), 'rl', 'an invalid address falls back to the remembered position');
+  // Phone: the contents are a drawer whose entries do not overlap; choosing a topic closes it.
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await phone.goto(url);
+  assert(!(await phone.isVisible('#navigation')), 'phone contents start closed');
+  await phone.click('#nav-toggle');
+  await phone.click('.group-head[data-group="3"]');
+  const overlaps = await phone.evaluate(() => { const r = [...document.querySelectorAll('#navigation button')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (Math.min(r[i].right, r[j].right) - Math.max(r[i].left, r[j].left) > 1 && Math.min(r[i].bottom, r[j].bottom) - Math.max(r[i].top, r[j].top) > 1) n++; return n; });
+  assert.strictEqual(overlaps, 0, 'phone contents entries do not overlap');
+  await phone.click('.topic[data-module="gmm"]');
+  assert.strictEqual(await phone.evaluate(() => PRML.state.module), 'gmm', 'phone topic tap opens that topic');
+  assert(!(await phone.isVisible('#navigation')), 'phone contents close after choosing');
+  assert((await phone.textContent('#nav-toggle')).includes('高斯混合'), 'phone contents button names the open topic');
+  // Phone: legend and numbers below the chart never overlap, in any step.
+  const stacked = await phone.evaluate(() => { const bad = []; for (const m of Object.keys(PRML.topics)) for (let st = 0; st < 5; st++) { PRML.selectStep(m, st); const a = document.getElementById('legend').getBoundingClientRect(), b = document.getElementById('readouts').getBoundingClientRect(), c = document.querySelector('.controls').getBoundingClientRect(); if (a.bottom > b.top + 1 || b.bottom > c.top + 1) bad.push(m + (st + 1)); } return bad; });
+  assert.deepStrictEqual(stacked, [], 'phone: legend, readouts and sliders are stacked without overlap');
+  // Phone: while the explanation is read, a copy of the chart stays on top; it can be folded and leads back to the full chart.
+  await phone.evaluate(() => { PRML.selectStep('vi', 3); document.querySelector('.lesson-example').scrollIntoView(); });
+  await phone.waitForSelector('#mini-chart:not([hidden])');
+  assert(await phone.$eval('#mini-svg', e => e.querySelectorAll('path, polyline, line, circle').length > 3 && e.getBoundingClientRect().height > 150), 'small chart shows the plot');
+  await phone.click('[data-aid="tour-start"]', { timeout: 1000 }).catch(() => {});
+  await phone.click('#mini-fold');
+  assert(!(await phone.isVisible('#mini-svg')), 'small chart folds');
+  await phone.click('#mini-fold');
+  await phone.click('#mini-back');
+  await phone.waitForSelector('#mini-chart', { state: 'hidden' });
+  await phone.evaluate(() => window.scrollTo(0, 0));
+  await phone.close();
+  const desk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await desk.goto(url);
+  assert.strictEqual(await desk.evaluate(() => { PRML.selectStep('vi', 3); document.querySelector('.learning-scroll').scrollTop = 600; dispatchEvent(new Event('scroll')); return new Promise(r => requestAnimationFrame(() => r(document.getElementById('mini-chart').hidden))); }), true, 'no small chart on wide screens');
+  await desk.close();
   await browser.close();
 
   if (networkRequests) failures.push(`${networkRequests} network requests attempted`);

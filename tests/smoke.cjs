@@ -914,5 +914,32 @@ for(let seed=0;seed<20;seed++){const d=app.regressionData({n:12,noise:.25},seed)
   assert.strictEqual([H[1].mu,1/Math.sqrt(H[1].lam),H[2].a/H[2].b,H[8].a/H[8].b,1/Math.sqrt(H[8].lam)].map((v,i)=>v.toFixed(i===2?2:3)).join(),'1.284,0.091,3.97,3.724,0.163');
   assert.strictEqual((ex.a/ex.b).toFixed(2)+'/'+Math.sqrt(ex.b/(ex.a-1)/ex.l).toFixed(3),'3.72/0.182')}
 }
+// ---- Usability pass (2026-11-11): grouped contents, per-step sliders, footnoted sources.
+{
+ // Contents groups list every topic once, in navigation order; reading suggestions point to earlier topics only.
+ assert.strictEqual(app.NAV_GROUPS.flatMap(g=>g[1]).join(),modules.join(),'NAV_GROUPS covers the topics in order');
+ for(const [m,pre] of Object.entries(app.TOPIC_PRE)){assert(modules.includes(m),m);for(const k of pre)assert(modules.indexOf(k)>=0&&modules.indexOf(k)<modules.indexOf(m),m+' <- '+k)}
+ // Per-step slider table: known keys only, original order, five steps per module; unlisted modules show every slider.
+ let hiddenPairs=0;
+ for(const m of modules){const keys=app.controlSpecs[m].map(c=>c[0]);if(app.STEP_CONTROLS[m])assert.strictEqual(app.STEP_CONTROLS[m].length,5,m);
+  for(let s=0;s<5;s++){const keep=app.stepKeys(m,s);for(const k of keep)assert(keys.includes(k),m+s+' '+k);hiddenPairs+=keys.length-keep.length;
+   app.selectStep(m,s);const shown=[...($('basic-controls').innerHTML+$('advanced-controls').innerHTML).matchAll(/data-param="([^"]+)"/g)].map(x=>x[1]);
+   assert.strictEqual(shown.join(),keys.filter(k=>keep.includes(k)).join(),m+s+' sliders');assert.strictEqual($('advanced').hidden,!/data-param/.test($('advanced-controls').innerHTML),m+s+' more-parameters');
+   // a tour may only move sliders that this step shows, otherwise the sentence would describe something invisible
+   const a=app.aidOf(m,s);if(a&&a.tour)for(const t of a.tour)for(const k of Object.keys(t.setup||{}))if(keys.includes(k)&&t.setup[k]!==app.defaults[m][k])assert(keep.includes(k),m+' step '+(s+1)+' tour moves hidden slider '+k)}}
+ assert.strictEqual(hiddenPairs,323,'number of hidden slider/step pairs (re-measure with scripts/probe-controls.cjs after changing a chart)');
+ assert(!/sigma|epsilon|mathbf/.test(app.rich(app.controlSpecs.hmc[0][1]+app.controlSpecs.ppca[3][1]+app.controlSpecs.hmm[3][1]).replace(/<annotation[^>]*>[^<]*<\/annotation>/g,'').replace(/<[^>]+>/g,'')),'slider labels render Greek letters');
+ // Source references move out of the sentence; numbering follows reading order; repeated sources share a number.
+ const cite=(t,n=[])=>[app.citeOut(t,n).replace(/(\d+)/g,'[$1]'),n];
+ assert.deepStrictEqual(cite('极大似然给出 $\\mu=m/N$（笔记 2-003，第 52 页）；但不可靠。'),['极大似然给出 $\\mu=m/N$[1]；但不可靠。',['笔记 2-003，第 52 页']]);
+ assert.deepStrictEqual(cite('笔记 2-006（第 55 页）：先验乘以似然。'),['笔记[1]：先验乘以似然。',['笔记 2-006（第 55 页）']]);
+ assert.deepStrictEqual(cite('笔记第 924 页说的权重；近似长时间平均（笔记第 928 页）。再看笔记第 924 页。'),['笔记[1]说的权重；近似长时间平均[2]。再看笔记[1]。',['笔记第 924 页','笔记第 928 页']]);
+ assert.deepStrictEqual(cite('牵着走（笔记第 961–962 页：更容易受离群点影响）。'),['牵着走（笔记[1]：更容易受离群点影响）。',['笔记第 961–962 页']]);
+ assert.deepStrictEqual(cite('笔记 8-054（第 528 页）和 8-067（第 539 页）：只需固定。'),['笔记[1]：只需固定。',['笔记 8-054（第 528 页）和 8-067（第 539 页）']]);
+ assert.deepStrictEqual(cite('笔记指出书中漏了系数。'),['笔记指出书中漏了系数。',[]]);
+ assert.deepStrictEqual(cite('最大值（笔记 1-061 用拉格朗日乘子法证明，1-062 用琴生不等式再证一次）。'),['最大值（笔记[1]用拉格朗日乘子法证明，笔记[2]用琴生不等式再证一次）。',['笔记 1-061','笔记 1-062']]);
+ app.selectStep('beta',0);const pane=$('learn-pane').innerHTML;assert(pane.includes('class="lesson-cites"')&&pane.includes('<sup class="cite"')&&!/笔记 2-00\d[（，]/.test(pane.split('class="symbols"')[0].replace(/<[^>]+>/g,'')),'beta step 1 uses footnotes');
+ app.selectStep('gaussian',0);
+}
 assert.strictEqual(app.mathErrors.length,0);
 console.log(JSON.stringify({status:'PASS',quizChoices:count,lessons:Object.values(app.lessons).flat().length,assemblyScenarios:Object.values(app.assemblyConnections).flat().length,assemblyExtensions:Object.values(app.assemblyConnections).flat().reduce((n,a)=>n+a.more.length,0),chartSizes:3,parameterCases,endpointChecks,maxBoundaryError,syntheticCoverage:inside,mathErrors:app.mathErrors.length,embeddedFonts:20,katex:context.katex.version,bytes:Buffer.byteLength(html)}));
