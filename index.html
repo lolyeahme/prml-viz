@@ -115,14 +115,47 @@ sup.cite{font:11px/1 var(--sans);vertical-align:.35em;margin:0 2px}
 .mini-bar{display:flex;justify-content:space-between;gap:8px}
 .mini-bar button{font-size:12px;padding:6px 10px}
 @media(max-width:1250px) and (min-width:651px){.group-head{font-size:11.5px;padding:6px 4px;gap:4px}.group-head span::before{width:11px}.topic-pre{padding-left:8px}}
+/* 2026-11-12 contents behind a button: the topic list no longer takes a column; it opens from the top bar. */
+.topbar h1{flex:none}
+.navigation{position:relative;flex:0 1 auto;min-width:0;margin-right:auto;padding:0;overflow:visible;background:none;border:0;border-radius:0}
+.navigation>h2{display:none}
+#nav-toggle{display:flex;align-items:center;justify-content:space-between;gap:14px;max-width:min(560px,44vw);min-height:38px;padding:6px 12px;text-align:left;font-size:14px;font-weight:600}
+#nav-toggle span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nav-toggle b{font:500 11px var(--mono);color:var(--muted);margin-right:9px;border:1px solid var(--line);border-radius:3px;padding:2px 6px}
+#nav-toggle i{font:normal 11px var(--mono);color:var(--muted);white-space:nowrap}
+#nav-toggle i::after{content:' ▾'}
+.navigation.open #nav-toggle{border-color:var(--blue);background:var(--tint)}
+.navigation.open #nav-toggle i::after{content:' ▴'}
+#navigation{display:none;position:absolute;z-index:60;top:calc(100% + 8px);left:0;width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 96px);overflow-y:auto;margin:0;padding:12px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 36px color-mix(in srgb,var(--ink) 22%,transparent)}
+.navigation.open #navigation{display:block}
+.topic{font-size:14px}
+.layout{grid-template-columns:minmax(0,1fr) 410px}
+@media(min-width:1750px){.layout{grid-template-columns:minmax(0,1fr) 450px}#navigation{width:460px}}
+@media(max-width:1250px){.layout{grid-template-columns:minmax(0,1fr) 350px}}
+@media(max-width:1000px){
+.app{grid-template-rows:auto auto}
+.topbar{flex-wrap:wrap;row-gap:9px;padding:10px 0}
+.topbar h1{order:1}
+.header-tools{order:2}
+.navigation{order:3;flex:1 1 100%;margin-right:0}
+#nav-toggle{width:100%;max-width:none}
+.layout{grid-template-columns:minmax(0,1fr)}
+.experiment,.learning{grid-column:1}
+}
+@media(max-width:650px){
+.topbar{padding:12px 0 9px}
+.navigation{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px}
+#nav-toggle{min-height:44px;padding:10px 11px;border-color:transparent}
+#navigation{position:static;width:auto;max-height:64dvh;margin-top:8px;padding:0;border:0;border-radius:0;box-shadow:none;background:none}
+.topic{font-size:14px}
+}
 </style>
 </head>
 <body>
 <noscript>请启用 JavaScript 以运行交互实验。</noscript>
 <div class="app">
- <header class="topbar"><h1>PRML <em>EXPLORER</em></h1><div class="header-tools"><span id="progress" aria-label="学习进度"></span><button id="sources">资料与说明</button><button id="theme" aria-label="切换深色模式" title="切换深色模式"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button></div></header>
+ <header class="topbar"><h1>PRML <em>EXPLORER</em></h1><nav class="navigation" id="nav-panel" aria-label="学习主题"><button id="nav-toggle" aria-controls="navigation" aria-expanded="false"></button><div id="navigation"></div></nav><div class="header-tools"><span id="progress" aria-label="学习进度"></span><button id="sources">资料与说明</button><button id="theme" aria-label="切换深色模式" title="切换深色模式"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button></div></header>
  <main class="layout">
-  <nav class="panel navigation" id="nav-panel" aria-label="学习主题"><h2>学习主题</h2><button id="nav-toggle" aria-controls="navigation" aria-expanded="false"></button><div id="navigation"></div></nav>
   <section class="panel experiment" aria-label="交互实验">
    <div class="experiment-head"><h2 id="experiment-title"></h2><button id="reset">重置实验</button></div>
    <div class="view-bar" role="tablist" aria-label="实验视图"><button id="chart-tab" role="tab" aria-controls="plot-view" aria-selected="true">交互图形</button><button id="math-tab" role="tab" aria-controls="math-view" aria-selected="false" tabindex="-1">公式推演</button></div>
@@ -747,7 +780,8 @@ function selectStep(module,step){if(module!==state.module)NAV_GROUPS.forEach(([,
 function moveStep(delta){let m=Object.keys(topics).indexOf(state.module),s=state.step+delta;if(s<0){m--;s=4}if(s>4){m++;s=0}if(m>=0&&m<Object.keys(topics).length)selectStep(Object.keys(topics)[m],s)}
 function setupExperiment(){state.params[state.module]={...defaults[state.module],...currentQuestion().setup};state.seed=42;$('advanced').open=(state.module==='gaussian'&&state.step<2)||(state.module==='hmm'&&[3].includes(state.step))||(state.module==='ppca'&&[3,4].includes(state.step))||(state.module==='hmc'&&[0,3,4].includes(state.step))||(state.module==='sumprod'&&[3].includes(state.step))||(state.module==='rvm'&&[2,3].includes(state.step))||(state.module==='lincls'&&[4].includes(state.step))||(state.module==='kde'&&[0,1].includes(state.step))||(state.module==='beta'&&[2,3].includes(state.step))||(state.module==='info'&&[2,4].includes(state.step))||(state.module==='blr'&&[4].includes(state.step))||(state.module==='ddpm'&&[2].includes(state.step))||(state.module==='rl'&&[2,3].includes(state.step))||(state.module==='lt'&&[1,2].includes(state.step))||(state.module==='ens'&&[0,1].includes(state.step))||(state.module==='mcmc'&&[1,4].includes(state.step))||(state.module==='vi'&&[3,4].includes(state.step))||(state.module==='pgm'&&[3].includes(state.step))||(state.module==='classification'&&[1,3,4].includes(state.step))||(state.module==='descent'&&state.step===4)||(state.module==='pca'&&state.step===3)||(state.module==='nn'&&[2,4].includes(state.step))||(state.module==='gmm'&&[1,3,4].includes(state.step))||(state.module==='gp'&&[0,3].includes(state.step))||(state.module==='svm'&&[1,2].includes(state.step))||(state.module==='kalman'&&[3,4].includes(state.step));if(!$('basic-controls').innerHTML.includes('param-'))$('advanced').open=true;updateExperiment();toast('已设置本步骤的实验条件');}
 function showRecords(){const p=current();if(state.module==='bayes'){const rows=bayesHistory(p,state.seed).slice(0,p.n+1);$('data-title').textContent='贝叶斯更新记录';$('data-content').innerHTML='<table><thead><tr>'+['观测次序 $n$','观测 $y_n$ / mm','权重 $K_n$','后验均值 / mm','后验标准差 / mm'].map(x=>'<th>'+rich(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.n===p.n?'selected':'')+'"><td>'+r.n+'</td><td>'+(r.y===null?'—':tex(fmt(r.y,3)))+'</td><td>'+(r.k===null?'—':tex(fmt(r.k,3)))+'</td><td>'+tex(fmt(r.m,3))+'</td><td>'+tex(fmt(Math.sqrt(r.v),3))+'</td></tr>').join('')+'</tbody></table><p class="table-note">'+rich('第 $0$ 行是先验。每次更新把上一步的后验作为新的先验；观测噪声标准差保持不变。')+'</p>'}else{const d=regressionData(p,state.seed);$('data-title').textContent='同一组数据下的模型比较';$('data-content').innerHTML='<table><thead><tr>'+['阶数 $M$','训练 MSE','验证 MSE',T`$\|\mathbf w_{1:M}\|_2$`,'查看曲线'].map(x=>'<th>'+rich(x)+'</th>').join('')+'</tr></thead><tbody>'+Array.from({length:10},(_,degree)=>{const w=fit(d.train,degree,lambdaValue(p));return'<tr class="'+(degree===p.degree?'selected':'')+'"><td>'+degree+'</td><td>'+tex(fmt(mse(d.train,w),4))+'</td><td>'+tex(fmt(mse(d.valid,w),4))+'</td><td>'+tex(fmt(Math.hypot(...w.slice(1)),3))+'</td><td><button data-degree="'+degree+'">应用</button></td></tr>'}).join('')+'</tbody></table><p class="table-note">'+rich(T`所有行使用同一训练集、验证集、特征尺度和正则化强度。当前 $\lambda=${lambdaValue(p)===0?'0':Number((10**p.loglambda).toPrecision(3))}$。参数范数不包含截距。`)+'</p>'}$('data-dialog').showModal();}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(aidClick(b))return;if(b.id==='nav-toggle'){state.navOpen=!state.navOpen;renderNav();return}if(b.dataset.group!==undefined){const g=+b.dataset.group;state.groupOpen[g]=!document.querySelector('[data-group="'+g+'"]').closest('.nav-group').classList.contains('open');renderNav();document.querySelector('[data-group="'+g+'"]')?.focus();return}if(b.dataset.module){selectStep(b.dataset.module,0);return}if(b.dataset.step!==undefined){selectStep(state.module,+b.dataset.step);return}if(b.dataset.preset!==undefined){Object.assign(current(),presetBank[state.module][+b.dataset.preset][1]);updateExperiment();return}if(b.dataset.setup){setupExperiment();return}if(b.dataset.close){$(b.dataset.close).close();return}if(b.dataset.degree!==undefined){current().degree=+b.dataset.degree;$('data-dialog').close();updateExperiment();return}
+document.addEventListener('click',e=>{if(state.navOpen&&!e.target.closest('#nav-panel')){state.navOpen=false;renderNav()}});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.navOpen){state.navOpen=false;renderNav();$('nav-toggle').focus()}});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(aidClick(b))return;if(b.id==='nav-toggle'){state.navOpen=!state.navOpen;renderNav();if(state.navOpen)document.querySelector('#navigation .topic.active')?.scrollIntoView({block:'nearest'});return}if(b.dataset.group!==undefined){const g=+b.dataset.group;state.groupOpen[g]=!document.querySelector('[data-group="'+g+'"]').closest('.nav-group').classList.contains('open');renderNav();document.querySelector('[data-group="'+g+'"]')?.focus();return}if(b.dataset.module){selectStep(b.dataset.module,0);return}if(b.dataset.step!==undefined){selectStep(state.module,+b.dataset.step);return}if(b.dataset.preset!==undefined){Object.assign(current(),presetBank[state.module][+b.dataset.preset][1]);updateExperiment();return}if(b.dataset.setup){setupExperiment();return}if(b.dataset.close){$(b.dataset.close).close();return}if(b.dataset.degree!==undefined){current().degree=+b.dataset.degree;$('data-dialog').close();updateExperiment();return}
  switch(b.id){case'reset':state.params[state.module]={...defaults[state.module],...currentQuestion().setup};state.seed=42;updateExperiment();break;case'resample':state.seed+=97;updateExperiment();break;case'observe':current().n=Math.min(12,current().n+1);updateExperiment();break;case'compare':case'history':showRecords();break;case'previous':moveStep(-1);break;case'next':moveStep(1);break;case'understood':state.completed=state.completed.includes(state.module)?state.completed.filter(x=>x!==state.module):[...state.completed,state.module];save();renderNav();break;case'chart-tab':state.view='chart';setTabs();renderPlot();break;case'math-tab':state.view='math';setTabs();break;case'learn-tab':state.tab='learn';setTabs();break;case'quiz-tab':state.tab='quiz';setTabs();break;case'check-answer':{const q=currentQuestion(),a=state.answers[q.id];if(a?.selected!==undefined){a.checked=true;renderQuiz();$('check-answer').focus()}break}case'sources':$('source-dialog').showModal();break;case'mini-fold':state.chartPin=!state.chartPin;miniDirty=true;save();miniSync();break;case'mini-back':$('experiment-title').scrollIntoView({behavior:'smooth',block:'start'});break;case'theme':state.dark=!state.dark;document.documentElement.classList.toggle('dark',state.dark);save();renderPlot();break;}
 });
 document.addEventListener('input',e=>{const key=e.target.dataset.param;if(!key)return;current()[key]=+e.target.value;updateExperiment();});
@@ -3293,7 +3327,7 @@ function spPlot(){
   const t=spTable(p.q),cs=Math.min(small?78:120,(W-120)/3,(H-110)/3),x0=W/2-cs,y0=Math.max(30,H/2-cs-20);
   for(let i=0;i<2;i++)for(let j=0;j<2;j++){const v=t.p[i][j],x=x0+i*cs,yy=y0+(1-j)*cs;h+=rect(x,yy,cs-4,cs-4,blue,.12+1.6*v,line)+txt(x+cs/2-2,yy+cs/2+5,fmt(v,2),'middle',ink,small?14:18,600)}
   h+=txt(x0+cs/2,y0+2*cs+16,'x = 0','middle',muted,12)+txt(x0+1.5*cs,y0+2*cs+16,'x = 1','middle',muted,12)+txt(x0-10,y0+cs/2+4,'y = 1','end',muted,12)+txt(x0-10,y0+1.5*cs+4,'y = 0','end',muted,12);
-  h+=txt(x0+cs/2,y0+2*cs+34,'p(x=0) = '+fmt(t.px[0],2),'middle',purple,12)+txt(x0+1.5*cs,y0+2*cs+(small?52:34),'p(x=1) = '+fmt(t.px[1],2),'middle',purple,12)+txt(x0+2*cs+8,y0+cs/2+4,'p(y=1) = '+fmt(t.py[1],2),'start',purple,12)+txt(x0+2*cs+8,y0+1.5*cs+4,'p(y=0) = '+fmt(t.py[0],2),'start',purple,12);
+  h+=txt(x0+cs/2,y0+2*cs+34,'p(x=0) = '+fmt(t.px[0],2),'middle',purple,12)+txt(x0+1.5*cs,y0+2*cs+(small||cs<100?52:34),'p(x=1) = '+fmt(t.px[1],2),'middle',purple,12)+txt(x0+2*cs+8,y0+cs/2+4,'p(y=1) = '+fmt(t.py[1],2),'start',purple,12)+txt(x0+2*cs+8,y0+1.5*cs+4,'p(y=0) = '+fmt(t.py[0],2),'start',purple,12);
   const ring=(i,j,col,pad)=>'<rect x="'+fmt(x0+i*cs-pad,1)+'" y="'+fmt(y0+(1-j)*cs-pad,1)+'" width="'+fmt(cs-4+2*pad,1)+'" height="'+fmt(cs-4+2*pad,1)+'" fill="none" stroke="'+col+'" stroke-width="3"'+(col===purple?' stroke-dasharray="7 4"':'')+'/>';
   const mx=t.p[t.bi][t.bj],tops=[];for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(t.p[i][j]>mx-1e-9)tops.push([i,j]);tops.forEach(([i,j])=>{h+=ring(i,j,red,2)});h+=ring(t.xs,t.ys,purple,7);
   legend=legendItem('红框：联合概率最大的格子（并列时都框出）',red)+legendItem('紫色虚线框：各自边缘概率最大的组合',purple,'dashed');
@@ -3688,7 +3722,7 @@ function hmmPlot(){
   // Transition diagram (figure 13.6) and a sampled sequence: hidden states as bands, observations as dots.
   const gw=small?0:Math.min(260,W*.3),A=panelFrame(gw,0,W-gw,Hh,.5,NT+.5,-2,5,'时刻 n',small?'隐状态与观测':'隐状态（背景色）与观测 xₙ','hmm-clip-a',[1,10,20,30,40,50,60]);
   if(!small){const cx=gw/2,pos=[[cx-gw*.3,Hh*.7],[cx,Hh*.28],[cx+gw*.3,Hh*.7]],rr=24;
-   const arc=(i,j,lab)=>{const [x0,y0]=pos[i],[x1,y1]=pos[j],dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,nx=-uy*10,ny=ux*10,sx=x0+ux*rr+nx,sy=y0+uy*rr+ny,ex=x1-ux*rr+nx,ey=y1-uy*rr+ny;return polyline([[sx,sy],[ex,ey]],muted,1.4)+polyline([[ex-8*ux-4*uy,ey-8*uy+4*ux],[ex,ey],[ex-8*ux+4*uy,ey-8*uy-4*ux]],muted,1.4)+txt((sx+ex)/2+nx*1.4,(sy+ey)/2+ny*1.4+4,lab,'middle',ink,11)};
+   const arc=(i,j,lab)=>{const t=i===1?.68:.32,[x0,y0]=pos[i],[x1,y1]=pos[j],dx=x1-x0,dy=y1-y0,L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,nx=-uy*10,ny=ux*10,sx=x0+ux*rr+nx,sy=y0+uy*rr+ny,ex=x1-ux*rr+nx,ey=y1-uy*rr+ny;return polyline([[sx,sy],[ex,ey]],muted,1.4)+polyline([[ex-8*ux-4*uy,ey-8*uy+4*ux],[ex,ey],[ex-8*ux+4*uy,ey-8*uy-4*ux]],muted,1.4)+txt(sx+(ex-sx)*t+nx*1.4,sy+(ey-sy)*t+ny*1.4+4,lab,'middle',ink,11)};
    h+=arc(0,1,fmt(P.A[0][1],2))+arc(1,0,fmt(P.A[1][0],2))+arc(1,2,fmt(P.A[1][2],2))+arc(2,1,fmt(P.A[2][1],2));
    pos.forEach(([x,y],k)=>{h+='<circle cx="'+fmt(x,1)+'" cy="'+fmt(y,1)+'" r="'+rr+'" fill="'+sc[k]+'" fill-opacity=".18" stroke="'+sc[k]+'" stroke-width="2"/>'+txt(x,y+5,'状态 '+(k+1),'middle',ink,12,600)+txt(x,y+(k===1?-rr-8:rr+18),'停留 '+fmt(P.A[k][k],2),'middle',muted,11)});
    h+=txt(cx,Hh-10,'状态 1 与 3 之间不能直接跳','middle',red,11)}

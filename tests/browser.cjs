@@ -218,26 +218,45 @@ function inspect() {
   assert.strictEqual(await page.$eval('#aid-more', e => e.open), true, 'aid details stay unfolded on the next step');
   await page.click('#aid-more > summary');
   await page.waitForFunction(() => !PRML.state.aidOpen);
-  // Contents: grouped; only the group of the open topic is expanded; other groups open on demand; prerequisite links work.
+  // Contents: hidden behind the top-bar button; the chart panel starts at the left edge; the list floats over the page.
   await page.evaluate(() => PRML.selectStep('gp', 0));
+  assert(!(await page.isVisible('#navigation')), 'contents start closed');
+  const layoutLeft = await page.evaluate(() => [document.querySelector('.layout'), document.querySelector('.experiment')].map(e => Math.round(e.getBoundingClientRect().left)));
+  assert(Math.abs(layoutLeft[0] - layoutLeft[1]) <= 1, 'no contents column next to the chart');
+  const openNav = async () => { if (!(await page.isVisible('#navigation'))) await page.click('#nav-toggle'); };
+  const expBefore = await page.evaluate(() => document.querySelector('.experiment').getBoundingClientRect().width);
+  await openNav();
+  assert.strictEqual(await page.evaluate(() => document.querySelector('.experiment').getBoundingClientRect().width), expBefore, 'opening the contents does not reflow the page');
+  assert.strictEqual(await page.getAttribute('#nav-toggle', 'aria-expanded'), 'true');
+  await page.mouse.click(1400, 880);
+  assert(!(await page.isVisible('#navigation')), 'a click outside closes the contents');
+  await openNav(); await page.keyboard.press('Escape');
+  assert(!(await page.isVisible('#navigation')), 'Escape closes the contents');
+  assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'nav-toggle', 'focus returns to the contents button');
+  await openNav(); await page.click('.step[data-step="2"]');
+  assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'gp2', 'choosing a step in the contents opens it');
+  assert(!(await page.isVisible('#navigation')), 'choosing a step closes the contents');
+  assert((await page.textContent('#nav-toggle')).includes('第 3 / 5 步'), 'the contents button names the step');
+  // Grouped; only the group of the open topic is expanded; other groups open on demand; prerequisite links work.
+  await openNav();
   assert.deepStrictEqual(await page.$$eval('.nav-group.open .group-head span', e => e.map(x => x.textContent)), ['核方法']);
   assert.strictEqual(await page.$$eval('.topic', e => e.length), 28, 'all topics are in the contents');
   await page.click('.group-head[data-group="0"]');
-  assert(await page.isVisible('.topic[data-module="bayes"]'), 'a collapsed group opens on click');
+  assert(await page.isVisible('.topic[data-module="bayes"]'), 'a collapsed group opens on click (and the contents stay open)');
   // The group of the open topic can be collapsed too, and stays collapsed while moving between its steps.
   await page.click('.group-head[data-group="2"]');
   assert(!(await page.isVisible('.topic[data-module="gp"]')), 'the group of the open topic collapses on click');
-  await page.click('#next');
+  await page.click('#next'); await openNav();
   assert(!(await page.isVisible('.topic[data-module="gp"]')), 'a collapsed group stays collapsed on the next step');
   await page.click('.group-head[data-group="2"]');
   assert(await page.isVisible('.topic[data-module="gp"]'), 'and opens again on a second click');
   await page.click('.group-head[data-group="2"]');
-  await page.evaluate(() => PRML.selectStep('svm', 0));
+  await page.evaluate(() => PRML.selectStep('svm', 0)); await openNav();
   assert(await page.isVisible('.topic[data-module="svm"]'), 'choosing another topic opens its group again');
   await page.click('.group-head[data-group="0"]');
   assert(!(await page.isVisible('.topic[data-module="bayes"]')), 'an opened group closes on a second click');
   await page.click('.group-head[data-group="0"]');
-  await page.evaluate(() => PRML.selectStep('gp', 0));
+  await page.evaluate(() => PRML.selectStep('gp', 0)); await openNav();
   await page.click('.pre-link[data-module="blr"]');
   assert.strictEqual(await page.evaluate(() => PRML.state.module + PRML.state.step), 'blr0', 'prerequisite link opens that topic');
   // Every step has its own address; the last position is remembered; an address in the URL wins.
