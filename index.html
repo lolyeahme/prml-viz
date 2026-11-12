@@ -4468,14 +4468,14 @@ const NAV_ORDER='gaussian,bayes,regression,info,beta,kde,blr,classification,linc
 // CODES[module](params) returns sections [step, text]; step -1 belongs to every step, otherwise the section is highlighted on that step.
 // Every print line ends with a comment. "# = ..." states the exact output (format numbers with pyFix, which rounds like NumPy).
 // "# 接近 ..." marks output that depends on random numbers; CODE_NEAR[module](params) gives, for each such print in order,
-// bounds [lo, hi] for its numbers (the last bound repeats for the remaining numbers).
+// bounds [lo, hi] for its numbers (the last bound repeats for the remaining numbers); a list that starts with '发散' also accepts the output 发散.
 // tests/browser.cjs runs every program with Python + NumPy and checks both kinds of comment.
 const pyNum=v=>{const t=String(+(+v).toFixed(6));return /[.e]/.test(t)?t:t+'.0'};
 // Like fmt, but an exact tie rounds to even, as NumPy and Python print it (0.5625 -> 0.562).
 const pyFix=(x,d=3)=>{const s=fmt(x,d),e=Math.abs(x).toFixed(100),i=e.indexOf('.')+1+d;if(!/^50*$/.test(e.slice(i))||+e[i-1-(d?0:1)]%2)return s;return(x<0?'-':'')+e.slice(0,d?i:i-1)};
 const CODES={},CODE_NEAR={};
-// Helpers: F(x) formats like Python's f"{x:.3f}"; A([..]) like a NumPy array printed with 3 decimals; L([..]) writes numbers as a Python list.
-const F=(x,d=3)=>pyFix(x,d),A=(xs,d=3)=>'('+xs.map(x=>pyFix(x,d)).join(', ')+')',L=xs=>'['+xs.map(pyNum).join(', ')+']',r4=x=>+(+x).toFixed(4);
+// Helpers: F(x) formats like Python's f"{x:.3f}", E3(x) like f"{x:.3e}"; A([..]) like a NumPy array printed with 3 decimals; L([..]) writes numbers as a Python list.
+const E3=x=>{const [m,e]=x.toExponential(3).split('e');return m+'e'+(e[0]==='-'?'-':'+')+String(Math.abs(+e)).padStart(2,'0')},F=(x,d=3)=>pyFix(x,d),A=(xs,d=3)=>'('+xs.map(x=>pyFix(x,d)).join(', ')+')',L=xs=>'['+xs.map(pyNum).join(', ')+']',r4=x=>+(+x).toFixed(4);
 // Bounds for "接近" prints: run the page's own model with many seeds; f(seed) returns the printed numbers.
 const simBounds=(f,reps=300,k=6)=>{const runs=Array.from({length:reps},(_,i)=>f(5000+i));return runs[0].map((_,j)=>{const xs=runs.map(r=>r[j]).filter(Number.isFinite),mu=xs.reduce((a,b)=>a+b,0)/xs.length,sd=Math.sqrt(xs.reduce((a,b)=>a+(b-mu)**2,0)/Math.max(1,xs.length-1));return[Math.min(Math.min(...xs),mu-k*sd)-1e-3,Math.max(Math.max(...xs),mu+k*sd)+1e-3]})};
 CODES.gaussian=p=>{const g=gaussianGeometry(p),N=pyNum,s=g.axes.map(a=>pyFix(a.std,3)),h=g.axes.map(a=>pyFix(a.half,3));return[
@@ -4724,6 +4724,683 @@ with np.errstate(divide='ignore'):
 integ = np.sum(np.minimum(1e6, (knn[:-1] + knn[1:]) / 2)) * 1.2 / 480
 print(f"{integ:.2f}")   # 接近 页面上的 ${F(st[6],2)}：积分不等于 1，K 近邻密度不是真正的概率密度`]]};
 CODE_NEAR.kde=p=>{const n=Math.round(p.n),w=10**p.lw,K=Math.round(p.K),b=simBounds(s=>kdeStats(kdeData(s,n),w,K,p.off),120);return[[b[0],b[1]],[b[2],b[3],b[4]],[b[5]],[b[6]]]};
+CODES.blr=p=>{const n=Math.round(p.n),M=Math.round(p.M),seed=state.seed,rd=D=>D.map(d=>({x:r4(d.x),t:r4(d.t)})),Dl=rd(blrData(seed,'line',Math.max(n,1)).slice(0,n)),Ds=rd(blrData(seed,'sin',25)),Dn=Ds.slice(0,n),Dg=blrData(seed,'grid',10).map(d=>({x:d.x,t:r4(d.t)}));
+ const P1=blrPost(Dl,'line',BLR_A,BLR_B),sd=[0,1].map(i=>Math.sqrt(P1.S[i][i])),P2=blrPost(Dn,'gauss',BLR_A,BLR_B),P3=blrPost(Dn,'gaussb',BLR_A,BLR_B),kd=Dn.map(d=>blrKernel(P3,p.x0,d.x)),
+  rows=Array.from({length:10},(_,k)=>blrEvidence(Dg,k,BLR_PA,BLR_PB)),best=rows.reduce((b,r,k)=>r.lnEv>rows[b].lnEv?k:b,0),eig=blrEig(blrPost(Ds,'gauss',1,BLR_B).G),Rn=blrEvidence(Ds,'gauss',Math.exp(p.lna),BLR_B,eig),it=blrAlphaIter(Ds,'gauss',BLR_B,1,200,eig);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+N = ${n}   # 数据点数
+x0 = ${pyNum(p.x0)}   # 预测位置
+M = ${M}   # 多项式阶数（第 4 步）
+alpha_now = np.exp(${pyNum(p.lna)})   # 先验精度 α（第 5 步）
+alpha, beta = 2.0, 25.0   # 前三步用的先验精度 α 和噪声精度 β（噪声标准差 0.2）
+
+def posterior(Phi, t, alpha, beta):   # 后验 N(w | m_N, S_N)（公式推演 1）
+    S = np.linalg.inv(alpha * np.eye(Phi.shape[1]) + beta * Phi.T @ Phi)
+    return beta * S @ Phi.T @ t, S
+
+centers = np.arange(9) / 8   # 9 个高斯基函数的中心，宽度 0.1
+def gauss_basis(x, bias=False):
+    G = np.exp(-(np.asarray(x, dtype=float)[:, None] - centers) ** 2 / (2 * 0.1 ** 2))
+    return np.column_stack([np.ones(len(G)), G]) if bias else G
+
+# 页面上的数据（保留 4 位小数）：真实曲线 sin(2πx) 加上标准差 0.2 的噪声
+x_sin = np.array(${L(Ds.map(d=>d.x))})
+t_sin = np.array(${L(Ds.map(d=>d.t))})`],
+[0,`# 第 1 步：直线 t = w₀ + w₁x：逐点加入数据，后验越来越集中（真实参数 −0.3、0.5）
+x_line = np.array(${L(Dl.map(d=>d.x))})   # 页面上的前 N 个点
+t_line = np.array(${L(Dl.map(d=>d.t))})
+m, S = posterior(np.column_stack([np.ones(len(x_line)), x_line]), t_line, alpha, beta)
+sd = np.sqrt(np.diag(S))
+print(m, sd, f"{S[0, 1] / (sd[0] * sd[1]):.2f}")   # = ${A(P1.m)} ${A(sd)} ${F(P1.S[0][1]/(sd[0]*sd[1]),2)}：后验均值 (w₀, w₁)、标准差、相关系数`],
+[1,`# 第 2 步：预测分布：σ_N²(x) = 1/β + φ(x)ᵀ S_N φ(x)，离数据和基函数越远越不确定（公式推演 2、3）
+m, S = posterior(gauss_basis(x_sin[:N]), t_sin[:N], alpha, beta)
+F = gauss_basis([0.5, 1.25])
+print(np.sqrt(1 / beta + np.sum(F @ S * F, axis=1)))   # = ${A([.5,1.25].map(x=>Math.sqrt(blrPredict(P2,x).v)))}：σ_N(0.5) 和 σ_N(1.25)`],
+[2,`# 第 3 步：等价核：预测均值 = 各个标签 tₙ 的加权和，权重 k(x₀, xₙ) = β φ(x₀)ᵀ S_N φ(xₙ)
+Phi = gauss_basis(x_sin[:N], bias=True)
+m, S = posterior(Phi, t_sin[:N], alpha, beta)
+f0 = gauss_basis([x0], bias=True)[0]
+k = beta * f0 @ S @ Phi.T   # 每个数据点的权重
+print(f"{k.sum():.3f} {k @ t_sin[:N]:.3f} {f0 @ m:.3f}")   # = ${F(kd.reduce((s,v)=>s+v,0))} ${F(kd.reduce((s,v,i)=>s+v*Dn[i].t,0))} ${F(blrPredict(P3,p.x0).mean)}：权重之和、加权和、预测均值（后两个相等）`],
+[3,`# 第 4 步：模型证据：在 10 个等距点上比较 0…9 阶多项式（α = 0.005，β = 11.1）（公式推演 4）
+x10 = np.arange(10) / 9
+t10 = np.array(${L(Dg.map(d=>d.t))})   # 页面上的数据，噪声标准差 0.3
+def log_evidence(order, a=5e-3, b=11.1):
+    Phi = np.vander(x10, order + 1, increasing=True)   # 基函数 1, x, …, x^M
+    m, S = posterior(Phi, t10, a, b)
+    ed = np.sum((t10 - Phi @ m) ** 2)
+    fit = len(x10) / 2 * np.log(b / (2 * np.pi)) - b / 2 * ed   # 拟合得分
+    ln_ev = (order + 1) / 2 * np.log(a) + fit - a / 2 * m @ m + np.linalg.slogdet(S)[1] / 2
+    return ln_ev, fit
+ln_ev, fit = log_evidence(M)
+print(f"{ln_ev:.2f} {fit:.2f} {ln_ev - fit:.2f}")   # = ${F(rows[M].lnEv,2)} ${F(rows[M].fit,2)} ${F(rows[M].pen,2)}：对数证据 = 拟合得分 + 惩罚
+print(max(range(10), key=lambda o: log_evidence(o)[0]))   # = ${best}：证据最大的阶数`],
+[4,`# 第 5 步：证据近似：反复令 α ← γ / m_Nᵀm_N，让数据自己选 α（公式推演 5）
+Phi = gauss_basis(x_sin)   # 全部 25 个点
+lam = np.linalg.eigvalsh(beta * Phi.T @ Phi)
+def gamma_and_mm(a):
+    m, S = posterior(Phi, t_sin, a, beta)
+    return np.sum(lam / (a + lam)), m @ m   # 有效参数个数 γ，以及 m_Nᵀm_N
+print(f"{gamma_and_mm(alpha_now)[0]:.2f}")   # = ${F(Rn.gamma,2)}：当前 α 下的 γ
+a = 1.0
+for _ in range(200):
+    g, mm = gamma_and_mm(a)
+    a_new = g / mm
+    converged = abs(np.log(a_new / a)) < 1e-10
+    a = a_new
+    if converged:
+        break
+print(f"{np.log(a):.2f} {gamma_and_mm(a)[0]:.2f}")   # = ${F(Math.log(it.alpha),2)} ${F(blrEvidence(Ds,'gauss',it.alpha,BLR_B,eig).gamma,2)}：迭代得到的 ln α̂ 和 γ̂`]]};
+CODES.classification=p=>{const th=classTheory(p),D=classData(p,state.seed).map(q=>({x:r4(q.x),t:q.t})),x1=D.filter(q=>q.t).map(q=>q.x),x2=D.filter(q=>!q.t).map(q=>q.x),lam=classLambda(p),fr=logisticFit(D,lam),
+ miss=D.filter(q=>q.t&&q.x<th.xstar).length,fa=D.filter(q=>!q.t&&q.x>=th.xstar).length;return[
+[-1,`import numpy as np
+from math import erf, sqrt, log
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+gap, sigma = ${pyNum(p.gap)}, ${pyNum(p.sigma)}   # 类均值差 μ₁ − μ₂（μ₂ = 0）、共同标准差 σ
+tau = ${pyNum(p.threshold)}   # 判定阈值 τ
+prior = ${pyNum(p.prior)}   # 先验 π₁ = P(C₁)
+lam = ${lam?pyNum(lam):'0.0'}   # 拟合正则化 λ${lam?'':'（滑块在最左端：不加正则化）'}
+
+# 页面上的样本（保留 4 位小数）：接触 C₁ 的读数来自 N(μ₁, σ²)，未接触 C₂ 的来自 N(0, σ²)
+x1 = np.array(${L(x1)})
+x2 = np.array(${L(x2)})
+x = np.concatenate([x1, x2])
+t = np.concatenate([np.ones(len(x1)), np.zeros(len(x2))])   # 标签：接触为 1，未接触为 0`],
+[0,`# 第 1 步：两类读数各有自己的分布，重叠多少看类间距和标准差之比
+print(f"{gap / sigma:.2f}", len(x1), len(x2))   # = ${F(p.gap/p.sigma,2)} ${x1.length} ${x2.length}：(μ₁ − μ₂)/σ，以及两类的样本数`],
+[1,`# 第 2 步：同方差高斯代入贝叶斯定理，二次项抵消，后验 = sigmoid(w x + w₀)（公式推演 1、2）
+w = gap / sigma ** 2
+w0 = -gap ** 2 / (2 * sigma ** 2) + log(prior / (1 - prior))
+print(f"{w:.2f} {w0:.2f} {-w0 / w:.2f}")   # = ${F(th.w,2)} ${F(th.w0,2)} ${F(-th.w0/th.w,2)}：斜率 w、偏置 w₀、后验为 0.5 的读数`],
+[2,`# 第 3 步：后验 ≥ τ 就判为接触，边界 x* 满足 w x* + w₀ = ln(τ / (1 − τ))（公式推演 3）
+x_star = (log(tau / (1 - tau)) - w0) / w
+Phi = lambda z: 0.5 * (1 + erf(z / sqrt(2)))   # 标准正态分布函数
+miss = prior * Phi((x_star - gap) / sigma)   # 接触却判成未接触
+false_alarm = (1 - prior) * (1 - Phi(x_star / sigma))   # 未接触却判成接触
+print(f"{x_star:.2f} {100 * miss:.1f}% {100 * false_alarm:.1f}%")   # = ${F(th.xstar,2)} ${F(100*th.miss,1)}% ${F(100*th.falseAlarm,1)}%：判定边界、漏判率、误报率
+print(np.sum(x1 < x_star), np.sum(x2 >= x_star))   # = ${miss} ${fa}：样本里漏判和误报的个数`],
+[3,`# 第 4 步：不估计两类分布，直接用牛顿法最小化交叉熵 + (λ/2) w²，拟合 sigmoid(w x + w₀)（公式推演 4、5）
+def cross_entropy(w0, w):   # 平均交叉熵，用 logaddexp 计算，不会出现 log(0)
+    a = w * x + w0
+    return np.mean(np.where(t == 1, np.logaddexp(0, -a), np.logaddexp(0, a)))
+def fit(lam):
+    b = np.zeros(2)   # (w₀, w)，从 0 开始
+    Phi = np.column_stack([np.ones(len(x)), x])
+    obj = lambda b: len(x) * cross_entropy(*b) + lam / 2 * b[1] ** 2
+    for _ in range(100):
+        y = 1 / (1 + np.exp(-(Phi @ b)))
+        g = Phi.T @ (y - t) + lam * np.array([0, b[1]])   # 梯度
+        H = Phi.T @ (Phi * (y * (1 - y))[:, None]) + lam * np.diag([0, 1])   # 黑塞矩阵
+        d = np.linalg.solve(H, g)
+        step = 1.0
+        while obj(b - step * d) > obj(b) + 1e-12 and step > 1e-6:   # 目标变大就缩短步长
+            step /= 2
+        b = b - step * d
+        if np.sum(np.abs(step * d)) < 1e-10:
+            break
+    return b
+separable = x2.max() < x1.min()   # 两类能否被一个阈值完全分开
+${fr.finite?`w0_hat, w_hat = fit(lam)
+print(f"{w_hat:.2f} {w0_hat:.2f} {cross_entropy(w0_hat, w_hat):.3f} {cross_entropy(w0, w):.3f}")   # = ${F(fr.w,2)} ${F(fr.w0,2)} ${F(crossEntropy(D,fr.w,fr.w0),3)} ${F(crossEntropy(D,th.w,th.w0),3)}：估计的 w、w₀，平均交叉熵（拟合 / 理论）`:`print(separable)   # = True：完全可分且 λ = 0，交叉熵可以无限接近 0，w 没有有限的最优值，所以这里不拟合`}`],
+[4,`# 第 5 步：完全可分时把曲线越拉越陡，交叉熵越来越小，w 趋于无穷；加上 λ 就有了有限解
+print(separable)   # = ${classSeparable(D)?'True':'False'}：样本是否完全可分
+ks = [1, 4, 16]   # 保持边界不动，把理论曲线的 w 和 w₀ 同时放大 k 倍
+print(" ".join(f"{cross_entropy(k * w0, k * w):.4f}" for k in ks))   # = ${[1,4,16].map(k=>F(crossEntropy(D,k*th.w,k*th.w0),4)).join(' ')}：变陡后的交叉熵；${crossEntropy(D,16*th.w,16*th.w0)<crossEntropy(D,th.w,th.w0)?'理论边界正好把样本完全分开，曲线越陡交叉熵越小':'有样本落在理论边界错误的一侧，曲线越陡罚得越重，交叉熵上升'}`]]};
+CODES.lincls=p=>{const seed=state.seed,out=Math.round(p.out),rd=D=>D.map(q=>({...q,x:[r4(q.x[0]),r4(q.x[1])]})),XY=D=>'['+D.map(q=>'['+pyNum(q.x[0])+', '+pyNum(q.x[1])+']').join(', ')+']',C=D=>'['+D.map(q=>q.c).join(', ')+']',
+ D1=rd(lcLsData(seed,out)),a=lcLeastSq(D1),b=lcLogistic(D1),D2=rd(lcFiData(seed)),Fi=lcFisher(D2),Jc=lcJ(D2,Fi,p.ang),af=lcAng(Fi.w),Jf=lcJ(D2,Fi,af),
+ D3=rd(lcPcData(seed)),P3=lcPerceptron(D3,LC_W0,1000),N3=lcNovikoff(D3),k3=Math.min(Math.round(p.t),P3.hist.length-1),D4=rd(lcXorData(seed)),raw=lcPerceptron(D4,[0,0,0],LC_U),sq=lcPerceptron(D4,[0,0,0,0],LC_U,true),k4=Math.min(Math.round(p.t),raw.hist.length-1),Lp=lcLaplace(p.k);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+n_out = ${out}   # 额外的远处点（第 1 步）
+theta = ${pyNum(p.ang)}   # 投影方向角，单位度（第 2 步）
+T = ${Math.round(p.t)}   # 感知机更新次数（第 3、4 步）
+k = ${pyNum(p.k)}   # σ(kz + 4) 中的 k（第 5 步）
+
+def aug(X):   # 每个点前面补 1，φ = (1, x₁, x₂)
+    return np.column_stack([np.ones(len(X)), X])
+def errors(w, X, c):   # w·φ > 0 判为第 1 类，数一数分错几个
+    return int(np.sum((aug(X) @ w > 0) != (c == 1)))
+def angle(v):   # 法向量的角度，折算到 (−90°, 90°]
+    a = np.degrees(np.arctan2(v[1], v[0]))
+    return a - 180 if a > 90 else a + 180 if a <= -90 else a`],
+[0,`# 第 1 步：最小二乘把 ±1 当回归目标，远处“分得很对”的点也会把分界线拉偏；logistic 回归几乎不受影响（公式推演 1）
+X1 = np.array(${XY(D1)})   # 页面上的点（保留 4 位小数），最后 n_out 个是远处的点
+c1 = np.array(${C(D1)})
+Phi = aug(X1)
+w_ls = np.linalg.solve(Phi.T @ Phi, Phi.T @ np.where(c1 == 1, 1.0, -1.0))
+w_lr = np.zeros(3)
+for _ in range(50):   # logistic 回归：牛顿法，斜率上加很小的惩罚 0.01|w|²/2
+    y = 1 / (1 + np.exp(-(Phi @ w_lr)))
+    g = Phi.T @ (y - c1) + 0.01 * w_lr * [0, 1, 1]
+    H = Phi.T @ (Phi * (y * (1 - y))[:, None]) + np.diag([1e-9, 0.01, 0.01])
+    d = np.linalg.solve(H, g)
+    w_lr -= d
+    if np.linalg.norm(d) < 1e-12:
+        break
+print(errors(w_ls, X1, c1), errors(w_lr, X1, c1), f"{angle(w_ls[1:]):.1f} {angle(w_lr[1:]):.1f}")   # = ${lcErrs(D1,a)} ${lcErrs(D1,b)} ${F(lcAng([a[1],a[2]]),1)} ${F(lcAng([b[1],b[2]]),1)}：分错个数和法向角度（最小二乘 / logistic）`],
+[1,`# 第 2 步：Fisher 判别：找投影方向，让两类投影后中心离得远、各自又挤得紧（公式推演 2）
+X2 = np.array(${XY(D2)})
+c2 = np.array(${C(D2)})
+m0, m1 = X2[c2 == 0].mean(axis=0), X2[c2 == 1].mean(axis=0)
+S_W = sum(np.outer(x - (m1 if c else m0), x - (m1 if c else m0)) for x, c in zip(X2, c2))   # 类内散度矩阵
+def J(deg):   # 方向角 deg 上的 Fisher 准则和中点阈值下的分错个数
+    w = np.array([np.cos(np.radians(deg)), np.sin(np.radians(deg))])
+    p0, p1 = w @ m0, w @ m1
+    pred = (X2 @ w - (p0 + p1) / 2) * np.sign(p1 - p0) > 0
+    return (w @ (m1 - m0)) ** 2 / (w @ S_W @ w), int(np.sum(pred != (c2 == 1)))
+w_f = np.linalg.solve(S_W, m1 - m0)   # Fisher 方向 ∝ S_W⁻¹(m₁ − m₀)
+print(f"{J(theta)[0]:.3f}", J(theta)[1], f"{angle(w_f):.1f} {J(angle(w_f))[0]:.3f}")   # = ${F(Jc.J)} ${Jc.err} ${F(af,1)} ${F(Jf.J)}：当前方向的 J 和分错个数，Fisher 方向的角度和 J`],
+[2,`# 第 3 步：感知机：轮流检查每个点，分错就令 w ← w + tφ，直到全部分对（公式推演 3）
+X3 = np.array(${XY(D3)})
+c3 = np.array(${C(D3)})
+def perceptron(Phi, t, w, max_updates):
+    history = [w.copy()]
+    i = clean = 0   # clean：连续分对的点数
+    while len(history) - 1 < max_updates and clean < len(t):
+        n = i % len(t)
+        if (w @ Phi[n]) * t[n] <= 0:   # 分错了（或正好在线上）
+            w = w + t[n] * Phi[n]
+            history.append(w.copy())
+            clean = 0
+        else:
+            clean += 1
+        i += 1
+    return history, clean >= len(t)
+t3 = np.where(c3 == 1, 1.0, -1.0)
+hist, ok = perceptron(aug(X3), t3, np.array([0.0, 1.0, 0.0]), 1000)
+print(min(T, len(hist) - 1), errors(hist[min(T, len(hist) - 1)], X3, c3), len(hist) - 1)   # = ${k3} ${lcErrs(D3,P3.hist[k3].w)} ${P3.hist.length-1}：已更新次数、当前分错个数、全部分对共需更新`],
+[2,`# 收敛定理：更新次数不超过 (R/γ)²，γ 是最好的分界面留出的最小间隔
+R = np.max(np.linalg.norm(aug(X3), axis=1))
+F = aug(X3) * t3[:, None]
+def margin(a, b):   # 单位向量 w 由两个角度给出
+    return np.min(F @ [np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)])
+best = max(((margin(-np.pi / 2 + np.pi * i / 90, 2 * np.pi * j / 180), -np.pi / 2 + np.pi * i / 90, 2 * np.pi * j / 180)
+            for i in range(91) for j in range(180)), key=lambda r: r[0])   # 先在网格上找
+st = np.pi / 90
+for _ in range(40):   # 再在附近细找
+    improved = False
+    for da, db in [(st, 0), (-st, 0), (0, st), (0, -st)]:
+        g = margin(best[1] + da, best[2] + db)
+        if g > best[0]:
+            best, improved = (g, best[1] + da, best[2] + db), True
+    if not improved:
+        st /= 2
+print(f"{(R / best[0]) ** 2:.1f}")   # = ${F(N3.bound,1)}：上界 (R/γ)²`],
+[3,`# 第 4 步：异或：没有一条直线能分开，感知机永远停不下来；加一个特征 x₁x₂ 就能分开
+X4 = np.array(${XY(D4)})
+c4 = np.array(${C(D4)})
+t4 = np.where(c4 == 1, 1.0, -1.0)
+hist, _ = perceptron(aug(X4), t4, np.zeros(3), ${LC_U})
+errs = [int(np.sum(t4 * (aug(X4) @ w) <= 0)) for w in hist]   # 和感知机一样，正好在线上也算分错
+hist_sq, ok_sq = perceptron(np.column_stack([aug(X4), X4[:, 0] * X4[:, 1]]), t4, np.zeros(4), ${LC_U})
+print(errs[min(T, len(hist) - 1)], min(errs), len(hist_sq) - 1 if ok_sq else "未收敛")   # = ${raw.hist[k4].err} ${Math.min(...raw.hist.map(q=>q.err))} ${sq.converged?sq.hist.length-1:'未收敛'}：当前分错个数、前 ${LC_U} 次更新中最少分错、加上 x₁x₂ 后全部分对所需更新`],
+[4,`# 第 5 步：拉普拉斯近似：在众数 z₀ 处把 ln f 展开到二次项，用高斯 N(z₀, 1/A) 代替 f(z) = exp(−z²/2)σ(kz + 4)（公式推演 4、5）
+ln_f = lambda z: -z ** 2 / 2 - np.logaddexp(0, -(k * z + 4))
+sig = lambda a: 1 / (1 + np.exp(-a))
+z0 = 0.0
+for _ in range(100):   # 牛顿法找众数：ln f 的导数为 0
+    s = sig(k * z0 + 4)
+    d = (-z0 + k * (1 - s)) / (-1 - k * k * s * (1 - s))
+    z0 -= d
+    if abs(d) < 1e-14:
+        break
+s = sig(k * z0 + 4)
+A = 1 + k * k * s * (1 - s)   # −(ln f)″ 在 z₀ 处的值
+z = -10 + (np.arange(40000) + 0.5) * 20 / 40000   # 在 [−10, 10] 上数值积分，得到真实的值
+p = np.exp(ln_f(z)) * 20 / 40000
+Z = p.sum()
+mean = (p * z).sum() / Z
+sd = np.sqrt((p * z * z).sum() / Z - mean ** 2)
+print(f"{z0:.3f} {mean:.3f} {1 / np.sqrt(A):.3f} {sd:.3f}")   # = ${F(Lp.z0)} ${F(Lp.mean)} ${F(1/Math.sqrt(Lp.A))} ${F(Lp.sd)}：众数 / 真实均值，近似标准差 / 真实标准差
+print(f"{np.exp(ln_f(z0)) * np.sqrt(2 * np.pi / A):.3f} {Z:.3f}")   # = ${F(Lp.ZL)} ${F(Lp.Z)}：归一化常数（近似 / 真实）`]]};
+CODES.descent=p=>{const g=descentGeometry(p),H=g.H,K=Math.round(p.iter),B=clamp(Math.round(p.batch),1,20),
+ gd=()=>{let w=DESCENT_START.slice(),div=false;for(let k=0;k<K;k++){const gr=descentGradient(H,w);w=[w[0]-p.rate*gr[0],w[1]-p.rate*gr[1]];if(!(Math.hypot(w[0]-1,w[1]-2)<1e6)){div=true;break}}return{w,div}},R=gd(),ex=descentExcess(H,R.w),gr=descentGradient(H,R.w),
+ sgd=s=>{const r=descentRun(p,s),d=Math.hypot(r.w[0]-1,r.w[1]-2),e=descentExcess(H,r.w);return r.diverged||!(e<1e12)?null:[d,e]},run=descentRun(p,state.seed),pd=sgd(state.seed),ep=K*B/20;
+ const res=(R,ex,gr)=>R.div?'发散':A(R.w)+' '+E3(ex)+' '+E3(Math.hypot(gr[0],gr[1]));return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+eta = ${pyNum(p.rate)}   # 学习率 η
+K = ${K}   # 迭代次数
+xbar = ${pyNum(p.xbar)}   # 读数均值
+B = ${B}   # 每次更新的样本数（第 5 步）
+noise = ${pyNum(p.noise)}   # 数据噪声标准差
+
+# 拟合直线 t = w₀ + w₁x。20 个读数的标准差是 0.5，所以 Hessian 正好是下面这个矩阵（公式推演 1）
+H = np.array([[1.0, xbar], [xbar, xbar ** 2 + 0.25]])
+w_hat = np.array([1.0, 2.0])   # 本页的数据经过构造，最小点正好是 (1, 2)
+excess = lambda w: 0.5 * (w - w_hat) @ H @ (w - w_hat)   # E − E*，误差是 w 的二次函数（公式推演 2）
+
+def gradient_descent(K):   # 整批梯度下降：梯度 = H(w − ŵ)
+    w = np.array([-1.0, -1.0])   # 起点
+    for _ in range(K):
+        w = w - eta * H @ (w - w_hat)
+        if not np.linalg.norm(w - w_hat) < 1e6:
+            return w, True   # 发散了
+    return w, False`],
+[0,`# 第 1 步：沿着负梯度一步一步往下走
+w, diverged = gradient_descent(K)
+print("发散" if diverged else f"{w} {excess(w):.3e} {np.linalg.norm(H @ (w - w_hat)):.3e}")   # = ${res(R,ex,gr)}${R.div?'':'：第 K 步的参数、E − E*、梯度长度'}`],
+[1,`# 第 2 步：等高线是椭圆，长短轴由 Hessian 的特征值决定（公式推演 3）
+lam2, lam1 = np.linalg.eigvalsh(H)   # 从小到大
+print(f"{lam1:.3f} {lam2:.3f} {np.sqrt(lam1 / lam2):.2f}")   # = ${F(g.l1)} ${F(g.l2)} ${F(Math.sqrt(g.kappa),2)}：两个特征值、长短半轴之比`],
+[2,`# 第 3 步：每个特征方向上的偏差每步乘以 1 − ηλ，绝对值小于 1 才会收敛（公式推演 4）
+print(f"{1 - eta * lam1:.2f} {1 - eta * lam2:.2f} {2 / lam1:.3f}")   # = ${F(1-p.rate*g.l1,2)} ${F(1-p.rate*g.l2,2)} ${F(g.etaMax)}：两个收缩因子、学习率上限 2/λ₁`],
+[3,`# 第 4 步：条件数 κ = λ₁/λ₂ 越大，山谷越狭长，最好的固定学习率也只能收缩得很慢（公式推演 5）
+print(f"{lam1 / lam2:.1f} {2 / (lam1 + lam2):.3f}")   # = ${F(g.kappa,1)} ${F(g.etaBest)}：条件数、最佳固定学习率 η*
+print("发散" if diverged else f"{excess(w):.3e}")   # = ${R.div?'发散':E3(ex)+'：第 K 步的 E − E*'}`],
+[4,`# 第 5 步：随机梯度下降：每次只用 B 个样本的平均梯度，每轮开始时打乱顺序
+N = 20
+z = (np.arange(N) - (N - 1) / 2) * 0.5 / np.sqrt((N * N - 1) / 12)   # 标准差正好 0.5
+e = noise * rng.standard_normal(N)
+e -= e.mean()
+e -= (e @ z) / (z @ z) * z   # 去掉噪声里能被直线解释的部分，最小点就保持在 (1, 2)
+x = xbar + z
+t = 1 + 2 * x + e
+w, order, pos, diverged = np.array([-1.0, -1.0]), [], N, False
+for _ in range(K):
+    idx = []
+    for _ in range(min(B, N)):
+        if pos >= N:   # 用完一轮，重新打乱
+            order, pos = rng.permutation(N), 0
+        idx.append(order[pos])
+        pos += 1
+    res = t[idx] - w[0] - w[1] * x[idx]
+    w = w + eta * np.array([res.mean(), (res * x[idx]).mean()])
+    if not np.linalg.norm(w - w_hat) < 1e6:
+        diverged = True
+        break
+print(f"{K * min(B, N) / N:.1f}")   # = ${F(ep,1)}：用掉的样本轮数（epoch）
+print("发散" if diverged or not excess(w) < 1e12 else f"{np.linalg.norm(w - w_hat):.3e} {excess(w):.3e}")   # 接近 ${pd?'页面上的 '+E3(pd[0])+' 和 '+E3(pd[1])+'（离最小点的距离、E − E*）':'发散（页面上这组设置发散了）'}；打乱的顺序和噪声是随机的，数值会有出入`]]};
+CODE_NEAR.descent=p=>{const H=descentHessian(p.xbar),runs=Array.from({length:200},(_,i)=>{const r=descentRun(p,5000+i),e=descentExcess(H,r.w);return r.diverged||!(e<1e12)?null:[Math.hypot(r.w[0]-1,r.w[1]-2),e]}),ok=runs.filter(Boolean),nd=runs.length-ok.length;
+ if(!ok.length)return[['发散']];const b=ok[0].map((_,j)=>{const xs=ok.map(r=>r[j]).sort((a,b)=>a-b);return[xs[0]/3-1e-3,xs[xs.length-1]*3+1e-3]});return[nd?['发散',...b]:b]};
+// Code tab helper: the page's training loop (nnRun) on the rounded data the program embeds, from a given initial net.
+const nnCodeRun=(D,net0,rate,K=NN_MAX,th=nnTanh)=>{const M=net0.w.length,net=nnCopy(net0),N=D.train.length,snaps=new Map();let diverged=0;const rec=k=>snaps.set(k,{net:nnCopy(net),train:2*nnLoss(net,D.train),valid:2*nnLoss(net,D.valid)});rec(0);
+ for(let k=1;k<=K;k++){const gw=Array(M).fill(0),gb=Array(M).fill(0),gv=Array(M).fill(0);let gc=0;for(const q of D.train){const z=net.w.map((w,j)=>th(w*q.x+net.b[j]));let y=net.c;for(let j=0;j<M;j++)y+=net.v[j]*z[j];const dk=y-q.y;gc+=dk/N;for(let j=0;j<M;j++){gv[j]+=dk*z[j]/N;const dj=(1-z[j]*z[j])*net.v[j]*dk;gw[j]+=dj*q.x/N;gb[j]+=dj/N}}
+  let big=Math.abs(net.c-=rate*gc);for(let j=0;j<M;j++){net.w[j]-=rate*gw[j];net.b[j]-=rate*gb[j];net.v[j]-=rate*gv[j];big=Math.max(big,Math.abs(net.w[j]),Math.abs(net.b[j]),Math.abs(net.v[j]))}if(!(big<1e6)){diverged=k;break}if(NN_MARK.has(k))rec(k)}return{snaps,diverged}};
+const nnCodeData=(p,seed)=>{const raw=regressionData(p,seed),rd=d=>d.map(q=>({x:r4(q.x),y:r4(q.y)})),ri=n=>({w:n.w.map(r4),b:n.b.map(r4),v:n.v.map(r4),c:0});return{D:{train:rd(raw.train),valid:rd(raw.valid)},nets:[0,1,2,3,4].map(i=>ri(nnInit(p.M,p.init+i)))}};
+const nnCodeAll=p=>{const key='code'+[p.M,p.rate,p.n,p.noise,p.init,state.seed].join();return lcCached(key,()=>{const {D,nets}=nnCodeData(p,state.seed);return{D,nets,runs:nets.map(n=>nnCodeRun(D,n,p.rate))}})};
+// Bounds for "接近": long runs at a large learning rate amplify last-digit differences (NumPy's tanh is not the page's),
+// so the same training is repeated with Math.tanh and with tiny changes to the initial weights; the spread of these runs sets the bounds.
+const nnCodeEnv=p=>lcCached('env'+[p.M,p.rate,p.n,p.noise,p.init,p.logiter,state.seed].join(),()=>{const k=nnK(p),{D,nets,runs}=nnCodeAll(p),vary=(n,d)=>({w:n.w.map(v=>v*(1+d)),b:n.b.map(v=>v*(1-d)),v:n.v.map(v=>v*(1+d)),c:0}),
+ alt=(n,K)=>[nnCodeRun(D,n,p.rate,K,Math.tanh),nnCodeRun(D,vary(n,1e-12),p.rate,K,Math.tanh),nnCodeRun(D,vary(n,-1e-12),p.rate,K,Math.tanh)];return{k,D,main:[runs[0],...alt(nets[0],NN_MAX)],all:nets.map((n,i)=>[runs[i],...alt(n,k)])}});
+CODES.nn=p=>{const k=nnK(p),M=p.M,{D,nets,runs}=nnCodeAll(p),run=runs[0],s=run.snaps.get(k),eps=10**p.logeps,div=`发散（第 ${run.diverged} 次迭代）`,
+ net=s&&s.net,bp=s&&nnBackprop(net,D.train),gb=s&&nnFlat(bp.g),j=s?net.w.reduce((m,_,i)=>Math.abs(bp.g.w[i])>Math.abs(bp.g.w[m])?i:m,0):0,gc=s&&nnNumGrad(net,D.train,eps,true),gf=s&&nnNumGrad(net,D.train,eps,false),
+ rel=g=>Math.hypot(...g.map((x,i)=>x-gb[i]))/Math.max(Math.hypot(...gb),1e-300),ks=[...run.snaps.keys()],best=ks.reduce((b,q)=>run.snaps.get(q).valid<run.snaps.get(b).valid?q:b,ks[0]),ok=runs.map(r=>r.snaps.get(k)).filter(Boolean),rg=key=>ok.length?F(Math.min(...ok.map(q=>q[key])))+' '+F(Math.max(...ok.map(q=>q[key]))):'';return[
+[-1,`import numpy as np
+from math import factorial
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+M = ${M}   # 隐单元个数
+k = ${k}   # 迭代次数
+eta = ${pyNum(p.rate)}   # 学习率 η
+eps = 10 ** ${pyNum(p.logeps)}   # 差分步长 ε（第 3 步）
+
+# 页面上的数据（保留 4 位小数）：t = sin(2πx) 加上标准差 ${pyNum(p.noise)} 的噪声
+x = np.array(${L(D.train.map(q=>q.x))})   # 训练集，N = ${D.train.length}
+t = np.array(${L(D.train.map(q=>q.y))})
+xv = np.array(${L(D.valid.map(q=>q.x))})   # 验证集，100 个点
+tv = np.array(${L(D.valid.map(q=>q.y))})
+N = len(x)
+
+# 两层网络：y(x) = Σⱼ vⱼ tanh(wⱼx + bⱼ) + c。初值编号 ${p.init}…${p.init+4} 的初始权重（页面上的，保留 4 位小数）
+inits = [(np.array(${L(nets[0].w)}), np.array(${L(nets[0].b)}), np.array(${L(nets[0].v)}), 0.0)${nets.slice(1).map(n=>`,
+         (np.array(${L(n.w)}), np.array(${L(n.b)}), np.array(${L(n.v)}), 0.0)`).join('')}]
+
+def predict(net, x):
+    w, b, v, c = net
+    return np.tanh(np.outer(x, w) + b) @ v + c
+def mse(net, x, t):
+    return np.mean((predict(net, x) - t) ** 2)
+def backprop(net):   # 反向传播：误差 E = MSE / 2 对全部参数的梯度（公式推演 1–4）
+    w, b, v, c = net
+    z = np.tanh(np.outer(x, w) + b)   # 隐单元输出 zⱼ
+    d = z @ v + c - t   # 输出端误差信号 δ = y − t
+    dj = (1 - z ** 2) * v * d[:, None]   # 隐单元误差信号 δⱼ = (1 − zⱼ²) vⱼ δ
+    return dj.T @ x / N, dj.sum(axis=0) / N, z.T @ d / N, d.mean()
+marks = sorted({round(10 ** (i * 0.05)) for i in range(81)})   # 记录误差的迭代次数，和滑块的取值一样
+# 注意：NumPy 的 tanh 和页面的末位舍入不同，学习率大、迭代多时，这点差别会被放大，所以下面的结果写“接近”
+def train(net, K):   # 整批梯度下降 K 次；返回网络、各记录点的 (次数, 训练 MSE, 验证 MSE)、发散时的迭代次数
+    log = [(0, mse(net, x, t), mse(net, xv, tv))]
+    for i in range(1, K + 1):
+        net = tuple(p - eta * g for p, g in zip(net, backprop(net)))
+        if not max(np.abs(np.concatenate(net[:3])).max(), abs(net[3])) < 1e6:
+            return None, log, i
+        if i in marks:
+            log.append((i, mse(net, x, t), mse(net, xv, tv)))
+    return net, log, 0
+net, log, diverged = train(inits[0], k)`],
+[0,`# 第 1 步：每个隐单元贡献一条 S 形曲线 vⱼ tanh(wⱼx + bⱼ)，加起来就是网络的输出
+print(3 * M + 1, N)   # = ${3*M+1} ${D.train.length}：参数个数 W = 3M + 1、训练样本数
+print("发散" if diverged else f"{mse(net, x, t):.3f}")   # 接近 ${s?F(s.train):div}：第 k 次迭代的训练 MSE`],
+[1,`# 第 2 步：梯度下降：每次把全部参数沿负梯度挪一小步（上面的 train）
+print("发散" if diverged else f"{mse(net, x, t):.3f} {mse(net, xv, tv):.3f}")   # 接近 ${s?F(s.train)+' '+F(s.valid):div}：训练和验证 MSE`],
+[2,`# 第 3 步：检查反向传播：和数值差分比一比（公式推演 5）
+${s?`g = np.concatenate([np.ravel(a) for a in backprop(net)])   # 反向传播算出的全部 3M + 1 个偏导
+theta = np.concatenate([np.ravel(a) for a in net])
+E = lambda th: mse((th[:M], th[M:2 * M], th[2 * M:3 * M], th[3 * M]), x, t) / 2
+I = np.eye(len(theta))
+central = np.array([(E(theta + eps * e) - E(theta - eps * e)) / (2 * eps) for e in I])
+forward = np.array([(E(theta + eps * e) - E(theta)) / eps for e in I])
+j = np.argmax(np.abs(g[:M]))   # 挑 |∂E/∂wⱼ| 最大的那个 wⱼ
+rel = lambda n: np.linalg.norm(n - g) / np.linalg.norm(g)
+print(f"{central[j] / g[j]:.6f}")   # 接近 1：中心差分 ÷ 反向传播，两者几乎相等
+print(f"{rel(central):.1e} {rel(forward):.1e}")   # 接近 ${E3(rel(gc)).replace(/(\d\.\d)\d\d/,'$1')} ${E3(rel(gf)).replace(/(\d\.\d)\d\d/,'$1')}：全部参数的相对误差（中心差分 / 前向差分），中心差分准得多`:`# 训练在第 ${run.diverged} 次迭代发散了，没有可以检查的网络；把学习率调小再看`}`],
+[3,`# 第 4 步：训练久了，训练误差一直降，验证误差却会回升：在验证误差最小处停下（提前停止）
+net_end, log_end, _ = train(inits[0], ${NN_MAX})
+ks, tr, va = zip(*log_end)
+best = int(np.argmin(va))
+print(f"{ks[best]} {va[best]:.3f} {${pyNum(p.noise)} ** 2:.4f}")   # 接近 ${run.snaps.size>1?best+' '+F(run.snaps.get(best).valid):''} ${F(p.noise**2,4)}：验证误差最小的迭代次数和 MSE、噪声方差`],
+[4,`# 第 5 步：五个不同的初值，各训练 k 次，会停在不同的局部最小值
+results = [train(n0, k) for n0 in inits]
+done = [(mse(n, x, t), mse(n, xv, tv)) for n, _, _ in results if n is not None]
+print(" ".join(f"{min(c):.3f} {max(c):.3f}" for c in zip(*done)) if done else "发散")   # 接近 ${ok.length?rg('train')+' '+rg('valid'):'发散'}：训练 MSE 最小 / 最大、验证 MSE 最小 / 最大
+print(factorial(M) * 2 ** M)   # = ${nnSymmetry(M)}：交换隐单元的顺序、把一个隐单元的权重全部取反，输出都不变，等价的权重组数 M! 2^M
+${s?`w, b, v, c = net
+flipped = (np.r_[-w[0], w[1:]], np.r_[-b[0], b[1:]], np.r_[-v[0], v[1:]], c)   # 把第一个隐单元的权重全部取反
+grid = np.arange(101) / 100
+print(f"{np.max(np.abs(predict(flipped, grid) - predict(net, grid))):.1e}")   # 接近 0：tanh 是奇函数，取反后输出完全一样`:''}`]]};
+CODE_NEAR.nn=p=>{const {k,D,main,all}=nnCodeEnv(p),s0=main[0].snaps.get(k),dv='发散',
+ env=vals=>{const v=vals.filter(Number.isFinite);if(!v.length)return null;const lo=Math.min(...v),hi=Math.max(...v),m=.25*(hi-lo)+.003+.01*Math.max(Math.abs(lo),Math.abs(hi));return[lo-m,hi+m]},
+ at=(runs,key)=>runs.map(r=>{const q=r.snaps.get(k);return q?q[key]:NaN}),pack=(divs,bs)=>bs.some(b=>!b)?[dv]:divs?[dv,...bs]:bs,out=[];
+ const dm=main.some(r=>!r.snaps.get(k));out.push(pack(dm,[env(at(main,'train'))]));out.push(pack(dm,[env(at(main,'train')),env(at(main,'valid'))]));
+ if(s0){const net=s0.net,gb=nnFlat(nnBackprop(net,D.train).g),eps=10**p.logeps,rel=a=>Math.hypot(...a.map((x,i)=>x-gb[i]))/Math.max(Math.hypot(...gb),1e-300),rc=rel(nnNumGrad(net,D.train,eps,true)),rf=rel(nnNumGrad(net,D.train,eps,false));
+  out.push([[1-30*rc-1e-9,1+30*rc+1e-9]]);out.push([[rc/30,rc*30+1e-12],[rf/30,rf*30+1e-12]])}
+ const bests=main.map(r=>{const ks=[...r.snaps.keys()],b=ks.reduce((a,q)=>r.snaps.get(q).valid<r.snaps.get(a).valid?q:a,ks[0]);return[b,r.snaps.get(b).valid]});
+ out.push([[Math.min(...bests.map(b=>b[0]))/2,Math.max(...bests.map(b=>b[0]))*2],env(bests.map(b=>b[1])),[p.noise**2-1e-4,p.noise**2+1e-4]]);
+ const per=all.map(rs=>rs.map(r=>r.snaps.get(k))),anyDiv=per.some(rs=>rs.some(q=>!q)),okRuns=per.filter(rs=>rs.every(Boolean));
+ if(!okRuns.length)out.push([dv]);else{const tr=okRuns.map(rs=>rs.map(q=>q.train)),va=okRuns.map(rs=>rs.map(q=>q.valid)),mins=a=>a[0].map((_,j)=>Math.min(...a.map(r=>r[j]))),maxs=a=>a[0].map((_,j)=>Math.max(...a.map(r=>r[j])));
+  const b=[env(mins(tr)),env(maxs(tr)),env(mins(va)),env(maxs(va))];if(anyDiv){b[0][0]=Math.min(b[0][0],0);b[2][0]=Math.min(b[2][0],0);b[1][1]=b[3][1]=Infinity}out.push(b)}
+ if(s0)out.push([[0,1e-12]]);return out};
+CODES.gp=p=>{const l=10**p.logell,s2=(10**p.logsn)**2,d=gpData(p,state.seed),rd=a=>a.map(q=>({x:r4(q.x),y:r4(q.y)})),tr=rd(d.train),va=rd(d.valid),f=gpFitData(tr,l,s2),mse=(a,g)=>a.reduce((s,q)=>s+(g.predict(q.x).m-q.y)**2,0)/a.length,
+ q=f.predict(p.x0),rows=Array.from({length:81},(_,i)=>{const lg=-2+i*.025,g=gpFitData(tr,10**lg,s2);return{lg,ev:g.evidence,va:mse(va,g)}}),be=rows.reduce((b,r)=>r.ev>b.ev?r:b),bv=rows.reduce((b,r)=>r.va<b.va?r:b);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+ell = 10 ** ${pyNum(p.logell)}   # 长度尺度 ℓ
+s2 = (10 ** ${pyNum(p.logsn)}) ** 2   # 假设的噪声方差 σ²，也就是对偶表示里的 λ
+x0 = ${pyNum(p.x0)}   # 查询点 x*
+
+# 页面上的数据（保留 4 位小数）：t = sin(2πx) 加上标准差 ${pyNum(p.noise)} 的噪声
+x = np.array(${L(tr.map(q=>q.x))})   # 训练集，N = ${tr.length}
+t = np.array(${L(tr.map(q=>q.y))})
+xv = np.array(${L(va.map(q=>q.x))})   # 验证集，100 个点
+tv = np.array(${L(va.map(q=>q.y))})
+
+def k(a, b, ell):   # 高斯核 k(x, x') = exp(−(x − x')² / (2ℓ²))，输出所有两两组合
+    return np.exp(-0.5 * ((np.asarray(a, dtype=float)[:, None] - np.asarray(b, dtype=float)[None, :]) / ell) ** 2)`],
+[0,`# 第 1 步：核函数衡量两个输入有多相似：距离越近越接近 1，ℓ 决定“多近算近”
+print(f"{k([0], [0.1], ell)[0, 0]:.3f} {k([0], [0.3], ell)[0, 0]:.3f}", np.sum(k([x0], x, ell) > 0.5))   # = ${F(gpK(0,.1,l))} ${F(gpK(0,.3,l))} ${tr.filter(r=>gpK(r.x,p.x0,l)>.5).length}：相距 0.1、0.3 时的相似度，和 x* 相似度超过 0.5 的训练点数`],
+[1,`# 第 2 步：对偶表示：a = (K + λI)⁻¹ t，预测 y(x) = Σₙ aₙ k(x, xₙ)，只用到核函数（公式推演 1、2）
+def fit(ell):
+    a = np.linalg.solve(k(x, x, ell) + s2 * np.eye(len(x)), t)
+    return a, lambda q: k(q, x, ell) @ a
+a, y = fit(ell)
+mse = lambda y, x, t: np.mean((y(x) - t) ** 2)
+print(f"{s2:.4f} {np.abs(a).max():.2f} {mse(y, x, t):.3f} {mse(y, xv, tv):.3f}")   # = ${F(s2,4)} ${F(Math.max(...Array.from(f.a,Math.abs)),2)} ${F(mse(tr,f))} ${F(mse(va,f))}：λ、系数 |aₙ| 的最大值、训练和验证 MSE`],
+[2,`# 第 3 步：高斯过程：把 f 在网格上的值看成一个多元高斯 N(0, K)，抽样就得到一条条随机函数（公式推演 3）
+grid = np.linspace(-0.3, 1.3, 81)
+L = np.linalg.cholesky(k(grid, grid, ell) + 1e-6 * np.eye(81))   # 加一点点对角项，分解更稳定
+f_samples = (L @ rng.standard_normal((81, 3))).T   # 三条先验样本，可以画出来看
+print(f_samples.shape, f"{k([0], [0.1], ell)[0, 0]:.3f}")   # = (3, 81) ${F(gpK(0,.1,l))}：样本的形状，f(x) 与 f(x + 0.1) 的相关系数（每点先验标准差都是 1）`],
+[3,`# 第 4 步：预测分布：均值 m = kᵀC⁻¹t，方差 = 1 + σ² − kᵀC⁻¹k，离数据越远越接近先验（公式推演 4）
+C = k(x, x, ell) + s2 * np.eye(len(x))
+kx = k([x0], x, ell)[0]
+m = kx @ np.linalg.solve(C, t)
+sd = np.sqrt(max(0.0, 1 - kx @ np.linalg.solve(C, kx)) + s2)
+print(f"{m:.3f} {sd:.3f} {np.sqrt(1 + s2):.3f}")   # = ${F(q.m)} ${F(Math.sqrt(q.vt))} ${F(Math.sqrt(1+s2))}：x* 处的预测均值、标准差，以及先验标准差`],
+[4,`# 第 5 步：边缘似然 ln p(t | ℓ) = 拟合项 + 复杂度惩罚，让数据自己选 ℓ（公式推演 5）
+def log_evidence(ell):
+    C = k(x, x, ell) + s2 * np.eye(len(x))
+    return -0.5 * t @ np.linalg.solve(C, t) - 0.5 * np.linalg.slogdet(C)[1] - 0.5 * len(x) * np.log(2 * np.pi)
+print(f"{log_evidence(ell):.2f} {mse(y, xv, tv):.3f}")   # = ${F(f.evidence,2)} ${F(mse(va,f))}：当前 ℓ 的 ln p 和验证 MSE
+ells = 10 ** (-2 + 0.025 * np.arange(81))   # ℓ 从 0.01 到 1
+ev = [log_evidence(e) for e in ells]
+vm = [mse(fit(e)[1], xv, tv) for e in ells]
+i, j = int(np.argmax(ev)), int(np.argmin(vm))
+print(f"{ells[i]:.2f} {ev[i]:.2f} {vm[i]:.3f} {ells[j]:.2f} {vm[j]:.3f}")   # = ${F(10**be.lg,2)} ${F(be.ev,2)} ${F(be.va)} ${F(10**bv.lg,2)} ${F(bv.va)}：边缘似然最大的 ℓ、ln p、验证 MSE，验证误差最小的 ℓ 和 MSE`]]};
+const svmCodeData=(p,seed)=>{const rd=a=>a.map(q=>({x:r4(q.x),y:r4(q.y),t:q.t}));return{sep:rd(svmSep(p,seed)),over:rd(svmOver(p,seed)),ring:rd(svmRing(seed))}};
+const svmCodeKernel=p=>lcCached('svmk'+[p.logC,p.logell,state.seed].join(),()=>{const pts=svmCodeData(p,state.seed).ring,l=10**p.logell,C=10**p.logC,s=svmSolve(pts,svmRbfK(l),C);return{...s,pts,l,nsv:Array.from(s.a).filter(v=>v>1e-6*Math.max(1,C)).length,train:pts.filter(q=>q.t*s.f(q)>0).length/pts.length}});
+CODES.svm=p=>{const D=svmCodeData(p,state.seed),XY=a=>'['+a.map(q=>'['+pyNum(q.x)+', '+pyNum(q.y)+']').join(', ')+']',T_=a=>'['+a.map(q=>q.t).join(', ')+']',
+ h=svmLinear(D.sep,SVM_HARD_C),dm=svmDirMargin(D.sep,p.theta),ang=Math.atan2(h.w[1],h.w[0])*180/PI,s=svmLinear(D.over,10**p.logC),N=D.over.length,k=svmCodeKernel(p),cnt=a=>Array.from(a).filter(v=>v>1e-6*Math.max(1,s.C)).length,sum=a=>Array.from(a).reduce((x,y)=>x+y,0);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+theta = ${pyNum(p.theta)}   # 分界线法向量的方向，单位度（第 1 步）
+C = 10 ** ${pyNum(p.logC)}   # 惩罚系数（第 3–5 步）
+ell = 10 ** ${pyNum(p.logell)}   # 高斯核的长度尺度（第 5 步）
+
+def smo(K, t, C, tol=1e-10):   # 解对偶问题（公式推演 2、5）：每次挑违反最优条件最严重的一对 aᵢ、aⱼ 一起调整
+    a, G = np.zeros(len(t)), -np.ones(len(t))   # G：对偶目标（取负号后）对 a 的梯度
+    def pick():
+        v = -t * G
+        up = np.where(t > 0, a < C, a > 0)   # 还能把 tₙaₙ 调大的点
+        dn = np.where(t > 0, a > 0, a < C)   # 还能把 tₙaₙ 调小的点
+        return v, up, dn
+    for _ in range(200000):
+        v, up, dn = pick()
+        i = np.flatnonzero(up)[np.argmax(v[up])]
+        j = np.flatnonzero(dn)[np.argmin(v[dn])]
+        if v[i] - v[j] < tol:
+            break
+        eta = max(1e-12, K[i, i] + K[j, j] - 2 * K[i, j])
+        lam = min((v[i] - v[j]) / eta, C - a[i] if t[i] > 0 else a[i], a[j] if t[j] > 0 else C - a[j])
+        a[i] += t[i] * lam
+        a[j] -= t[j] * lam
+        G += t * lam * (K[:, i] - K[:, j])
+    v, up, dn = pick()
+    free = (a > 1e-8 * C) & (a < C - 1e-8 * C)   # 0 < aₙ < C 的支持向量正好落在间隔边界上，用它们求 b
+    b = v[free].mean() if free.any() else (v[up].max() + v[dn].min()) / 2
+    return a, b
+
+def linear_svm(X, t, C):
+    a, b = smo(X @ X.T, t, C)
+    w = (a * t) @ X   # w = Σ aₙtₙxₙ
+    z = t * (X @ w + b)   # zₙ = tₙy(xₙ)，大于 1 表示在间隔外侧
+    return a, w, z
+
+# 可分数据（页面上的，保留 4 位小数），t = +1 / −1
+X1 = np.array(${XY(D.sep)})
+t1 = np.array(${L(D.sep.map(q=>q.t))})`],
+[0,`# 第 1 步：间隔 = 分界线到最近样本的距离；固定法向方向，把线放在两类投影的正中间
+u = np.array([np.cos(np.radians(theta)), np.sin(np.radians(theta))])
+proj = X1 @ u
+print(f"{(proj[t1 > 0].min() - proj[t1 < 0].max()) / 2:.3f}")   # = ${F(dm.margin)}：这个方向的间隔${dm.margin>0?'':'（负数：这个方向分不开两类）'}
+a, w, z = linear_svm(X1, t1, 1e5)   # C 取很大，就是硬间隔
+print(f"{np.degrees(np.arctan2(w[1], w[0])) % 180:.1f} {1 / np.linalg.norm(w):.3f}")   # = ${F((ang+360)%180,1)} ${F(h.margin)}：间隔最大的方向和最大间隔`],
+[1,`# 第 2 步：最大间隔的解只由几个支持向量（aₙ > 0）决定，并且 ‖w‖² = Σaₙ（公式推演 3、4）
+print(f"{np.linalg.norm(w):.3f} {1 / np.linalg.norm(w):.3f}", np.sum(a > 1e-6 * 1e5), f"{a.sum():.3f} {w @ w:.3f}")   # = ${F(h.nw)} ${F(h.margin)} ${h.sv.filter(Boolean).length} ${F(sum(h.a))} ${F(h.nw*h.nw)}：‖w‖、间隔、支持向量个数、Σaₙ、‖w‖²`],
+[2,`# 第 3 步：软间隔：两类有重叠，允许点越过间隔，代价是 C·Σξₙ，ξₙ = max(0, 1 − zₙ)（公式推演 5）
+X2 = np.array(${XY(D.over)})   # 重叠的数据（页面上的）
+t2 = np.array(${T_(D.over)})
+a, w, z = linear_svm(X2, t2, C)
+xi = np.maximum(0, 1 - z)
+print(f"{1 / np.linalg.norm(w):.3f}", np.sum(a > 1e-6 * max(1, C)), np.sum((z >= 0) & (z < 1 - 1e-6)), np.sum(z < 0), f"{xi.sum():.2f}")   # = ${F(s.margin)} ${cnt(s.a)} ${s.z.filter(v=>v>=0&&v<1-1e-6).length} ${s.z.filter(v=>v<0).length} ${F(sum(s.xi),2)}：间隔、支持向量个数、间隔内、分错、Σξₙ`],
+[3,`# 第 4 步：合页误差 max(0, 1 − z)：z ≥ 1 的点误差为 0，对解没有任何影响
+print(np.sum(z >= 1 - 1e-6), f"{xi.mean():.3f}", np.sum(z < 0))   # = ${s.z.filter(v=>v>=1-1e-6).length} ${F(sum(s.xi)/N)} ${s.z.filter(v=>v<0).length}：合页误差为 0 的样本数、平均合页误差、分错的个数（共 ${N} 个）`],
+[4,`# 第 5 步：换成高斯核 k(x, x') = exp(−‖x − x'‖² / (2ℓ²))，分界线就能弯曲
+X3 = np.array(${XY(k.pts)})   # 环形数据（页面上的）：+1 类在中间，−1 类围成一圈
+t3 = np.array(${T_(k.pts)})
+rbf = lambda A, B: np.exp(-((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2) / (2 * ell ** 2))
+a, b = smo(rbf(X3, X3), t3, C)
+y = lambda X: rbf(X, X3) @ (a * t3) + b   # y(x) = Σ aₙtₙk(x, xₙ) + b
+print(np.sum(a > 1e-6 * max(1, C)), f"{100 * np.mean(t3 * y(X3) > 0):.1f}%")   # = ${k.nsv} ${F(100*k.train,1)}%：支持向量个数、训练准确率
+u = rng.standard_normal((2, 200))   # 新抽 400 个点做验证
+ang = 2 * np.pi * rng.random(200)
+r = 1.8 + 0.25 * rng.standard_normal(200)
+Xv = np.vstack([0.55 * u.T, np.column_stack([r * np.cos(ang), r * np.sin(ang)])])
+tv = np.r_[np.ones(200), -np.ones(200)]
+print(f"{100 * np.mean(tv * y(Xv) > 0):.1f}%")   # 接近 页面上的 ${F(100*svmKernel(p,state.seed).valid,1)}%：验证准确率；验证点是新抽的，数值会有出入`]]};
+CODE_NEAR.svm=p=>{const k=svmCodeKernel(p),acc=Array.from({length:60},(_,i)=>100*svmRing(5000+i,5023,200).filter(q=>q.t*k.f(q)>0).length/400),lo=Math.min(...acc),hi=Math.max(...acc),m=acc.reduce((a,b)=>a+b,0)/acc.length,sd=Math.sqrt(acc.reduce((a,b)=>a+(b-m)**2,0)/acc.length);return[[[Math.min(lo,m-6*sd)-.05,Math.max(hi,m+6*sd)+.05]]]};
+const rvmCodeRun=p=>lcCached('rvmc'+[state.seed,p.ell].join(),()=>{const D=rvmData(state.seed).map(d=>({x:r4(d.x),t:r4(d.t)}));return{D,F:rvmFit(D,p.ell)}});
+CODES.rvm=p=>{const ell=p.ell,{D,F:R}=rvmCodeRun(p),H=R.last,k=Math.min(Math.round(p.it),R.hist.length-1),Hk=R.hist[k],Q=rvmTwo(p.th,p.la),QO=Number.isFinite(Q.aOpt)?rvmTwo(p.th,Math.log(Q.aOpt)):null,ao=rvmAlphaOpt(p.q2,p.s),
+ at=x=>[rvmPredict(D,ell,H,x).v,rvmGp(D,ell,H.beta,[x])[0].v],a5=at(.5),a15=at(1.5);return[
+[-1,`import numpy as np
+from math import log, pi, inf
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+ell = ${pyNum(ell)}   # 高斯核宽度 ℓ
+it = ${Math.round(p.it)}   # 迭代次数（第 2 步）
+ln_alpha = ${pyNum(p.la)}   # ln α（第 3、4 步）
+th = ${pyNum(p.th)}   # 基向量 φ 的方向，单位度（第 3 步）
+q2, s = ${pyNum(p.q2)}, ${pyNum(p.s)}   # 第 4 步的 qᵢ² 和 sᵢ
+
+# 页面上的 30 个点（保留 4 位小数）：t = sin(2πx) 加上标准差 0.2 的噪声（真实 β = 25）
+x = np.array(${L(D.map(d=>d.x))})
+t = np.array(${L(D.map(d=>d.t))})
+N = len(x)
+basis = lambda q: np.column_stack([np.ones(len(q)), np.exp(-(np.asarray(q, dtype=float)[:, None] - x) ** 2 / (2 * ell ** 2))])   # 偏置 + 每个数据点一个高斯核
+Phi = basis(x)
+
+def posterior(alpha, beta):   # 只用 α 有限的基函数（公式推演 1、2）
+    act = np.flatnonzero(alpha < 1e4)
+    P = Phi[:, act]
+    A = np.diag(alpha[act]) + beta * P.T @ P
+    S = np.linalg.inv(A)
+    m = beta * S @ P.T @ t
+    E = np.sum((t - P @ m) ** 2)
+    ln_ev = 0.5 * (N * log(beta) + np.sum(np.log(alpha[act])) - np.linalg.slogdet(A)[1] - beta * E - alpha[act] @ m ** 2 - N * log(2 * pi))
+    return act, m, S, E, ln_ev
+
+alpha, beta = np.ones(N + 1), 1 / (0.1 * t.var())   # 初值
+history = []
+for i in range(1501):   # 反复更新 α 和 β（公式推演 3）
+    act, m, S, E, ln_ev = posterior(alpha, beta)
+    history.append((len(act), beta, ln_ev))
+    if i == 1500:
+        break
+    g = 1 - alpha[act] * np.diag(S)   # γᵢ：第 i 个权重被数据确定的程度
+    new_alpha = alpha.copy()
+    new_alpha[act] = g / np.maximum(m ** 2, 1e-300)
+    new_beta = (N - g.sum()) / E
+    if np.all(np.abs(np.log(np.minimum(new_alpha[act], 1e12) / alpha[act])) < 1e-6) and abs(log(new_beta / beta)) < 1e-6:
+        break   # 收敛
+    alpha = np.where(new_alpha > 1e4, inf, new_alpha)   # α 超过 10⁴ 当作无穷大：剪掉这个基函数
+    beta = new_beta`],
+[0,`# 第 1 步：收敛后，大多数基函数被剪掉，只剩少数“相关向量”
+print(np.sum(act > 0), N, "有偏置" if 0 in act else "无偏置", f"{beta:.2f} {ln_ev:.3f}")   # = ${H.actIdx.filter(i=>i>0).length} ${D.length} ${H.actIdx[0]===0?'有偏置':'无偏置'} ${F(H.beta,2)} ${F(H.lnEv)}：相关向量个数、样本数、是否保留偏置、β、对数证据`],
+[1,`# 第 2 步：迭代过程中，越来越多的 α 变成无穷大
+k = min(it, len(history) - 1)
+print(k, f"{history[k][0]} {history[k][1]:.2f} {history[k][2]:.3f} {history[-1][2]:.3f}")   # = ${k} ${Hk.act} ${F(Hk.beta,2)} ${F(Hk.lnEv)} ${F(H.lnEv)}：迭代次数、保留的基函数个数、β、对数证据、收敛时的对数证据`],
+[2,`# 第 3 步：两个数据点 t = (1.2, 0.5)、1/β = 0.5、一个基向量 φ：C = I/β + φφᵀ/α，看证据随 α 怎样变化（公式推演 4）
+tt, b = np.array([1.2, 0.5]), 2.0
+phi = np.array([np.cos(np.radians(th)), np.sin(np.radians(th))])
+ln_N = lambda C: -log(2 * pi) - 0.5 * np.linalg.slogdet(C)[1] - 0.5 * tt @ np.linalg.solve(C, tt)
+C = lambda a: np.eye(2) / b + np.outer(phi, phi) / a
+sq, ss = b * phi @ tt, b * phi @ phi   # q 和 s
+print(f"{ln_N(C(np.exp(ln_alpha))):.3f} {ln_N(np.eye(2) / b):.3f} {sq ** 2:.2f} {ss:.2f}")   # = ${F(Q.lnC)} ${F(Q.lnC0)} ${F(Q.q*Q.q,2)} ${F(Q.s,2)}：当前 α 和 α = ∞ 时的 ln p(t)，q²、s
+${QO?`print(f"{log(ss ** 2 / (sq ** 2 - ss)):.2f} {ln_N(C(ss ** 2 / (sq ** 2 - ss))):.3f}")   # = ${F(Math.log(Q.aOpt),2)} ${F(QO.lnC)}：q² > s，证据在有限的 α 处最大：最优 ln α 和 ln p`:`print(sq ** 2 > ss)   # = False：q² ≤ s，证据在 α = ∞ 时最大，这个基向量被剪掉`}`],
+[3,`# 第 4 步：λ(α) = ½[ln α − ln(α + s) + q²/(α + s)]；q² > s 时最优 α = s²/(q² − s)，否则 α = ∞（公式推演 5）
+lam = lambda a: 0.5 * (log(a) - log(a + s) + q2 / (a + s))
+${Number.isFinite(ao)?`a_opt = s ** 2 / (q2 - s)
+print(f"{log(a_opt):.4f} {lam(a_opt):.4f} {lam(np.exp(ln_alpha)):.4f}")   # = ${F(Math.log(ao),4)} ${F(rvmLambda(ao,p.q2,p.s),4)} ${F(rvmLambda(Math.exp(p.la),p.q2,p.s),4)}：最优 ln α、最优处的 λ、当前 ln α 处的 λ`:`print(q2 > s, f"{lam(np.exp(ln_alpha)):.4f}")   # = False ${F(rvmLambda(Math.exp(p.la),p.q2,p.s),4)}：q² ≤ s，最优 α = ∞（λ → 0）；当前 ln α 处的 λ`}`],
+[4,`# 第 5 步：离开数据以后，RVM 的方差缩回噪声方差 1/β，高斯过程的方差回到先验 1 + 1/β
+def rvm_var(q):
+    f = basis([q])[0, act]
+    return 1 / beta + f @ S @ f
+def gp_var(q):   # 同样的核和噪声的高斯过程
+    K = np.exp(-(x[:, None] - x) ** 2 / (2 * ell ** 2)) + np.eye(N) / beta
+    kq = np.exp(-(q - x) ** 2 / (2 * ell ** 2))
+    return 1 + 1 / beta - kq @ np.linalg.solve(K, kq)
+print(f"{rvm_var(0.5):.4f} {gp_var(0.5):.4f} {rvm_var(1.5):.4f} {gp_var(1.5):.4f} {1 / beta:.4f}")   # = ${F(a5[0],4)} ${F(a5[1],4)} ${F(a15[0],4)} ${F(a15[1],4)} ${F(1/H.beta,4)}：x = 0.5 和 1.5 处的方差（RVM / 高斯过程），噪声方差`]]};
+CODES.pgm=p=>{const J=pgmJoint(p),pG0=1-[0,1].reduce((s,b)=>s+J[b][0][1]+J[b][1][1],0),v=[pgmFuel(p),pgmFuel(p,{g:0}),pgmFuel(p,{g:0,b:0}),pgmFuel(p,{g:0,b:1})],d=pgmDenoise(p,state.seed),c=pgmChain(p.J),jn=['tt','ht','hh'].flatMap(k=>[pgmJunction(k,0),pgmJunction(k,1)]);return[
+[-1,`import numpy as np
+from itertools import product
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+pB, pF = ${pyNum(p.pB)}, ${pyNum(p.pF)}   # 电池有电、油箱有油的概率
+beta, eta = ${pyNum(p.beta)}, ${pyNum(p.eta)}   # 相邻像素的耦合、像素与观测的耦合（第 4 步）
+noise = ${pyNum(p.noise)}   # 翻转的像素比例
+J = ${pyNum(p.J)}   # 链上相邻结点的耦合（第 5 步）`],
+[0,`# 第 1 步：油量表例子 B → G ← F：p(B, F, G) = p(B) p(F) p(G | B, F)，只需要 1 + 1 + 4 = 6 个数（公式推演 1、2）
+pG1 = np.array([[0.1, 0.2], [0.2, 0.8]])   # p(G = 1 | B, F)，行是 B，列是 F
+joint = np.zeros((2, 2, 2))   # joint[B, F, G]
+for b, f in product([0, 1], repeat=2):
+    w = (pB if b else 1 - pB) * (pF if f else 1 - pF)
+    joint[b, f] = [w * (1 - pG1[b, f]), w * pG1[b, f]]
+print(f"{joint[:, :, 0].sum():.3f}")   # = ${F(pG0)}：p(G = 0)，油量表显示“空”的概率`],
+[1,`# 第 2 步：解释消除：看到油量表为空，油箱空的概率上升；再知道电池没电，油箱空的嫌疑又下降
+def p_F0(B=None, G=None):   # 在给定证据下 F = 0 的概率：只留下和证据一致的格子，再求和
+    sel = joint
+    if B is not None:
+        sel = sel[[B]]
+    if G is not None:
+        sel = sel[:, :, [G]]
+    return sel[:, 0].sum() / sel.sum()
+print(f"{p_F0():.3f} {p_F0(G=0):.3f} {p_F0(G=0, B=0):.3f} {p_F0(G=0, B=1):.3f}")   # = ${v.map(x=>F(x)).join(' ')}：p(F = 0)，知道 G = 0 后，再知道 B = 0 或 B = 1 后`],
+[2,`# 第 3 步：三种连接，观察 c 前后，a 对 b 有没有影响：|p(a = 1 | b = 1, c) − p(a = 1 | b = 0, c)|（公式推演 3、4）
+pc, pa, pb = 0.5, 0.4, 0.5
+ac, bc, ca = [0.2, 0.8], [0.3, 0.9], [0.15, 0.85]   # p(a = 1 | c)、p(b = 1 | c)、p(c = 1 | a)
+cab = [[0.05, 0.7], [0.7, 0.95]]   # p(c = 1 | a, b)
+be = lambda q, v: q if v else 1 - q
+models = {
+    "尾对尾 a ← c → b": lambda a, b, c: be(pc, c) * be(ac[c], a) * be(bc[c], b),
+    "头对尾 a → c → b": lambda a, b, c: be(pa, a) * be(ca[a], c) * be(bc[c], b),
+    "头对头 a → c ← b": lambda a, b, c: be(pa, a) * be(pb, b) * be(cab[a][b], c),
+}
+def p_a1(P, b, c=None):
+    cs = [0, 1] if c is None else [c]
+    return sum(P(1, b, cc) for cc in cs) / sum(P(a, b, cc) for a in [0, 1] for cc in cs)
+diffs = []
+for P in models.values():
+    diffs.append(abs(p_a1(P, 1) - p_a1(P, 0)))   # 不观察 c
+    diffs.append(max(abs(p_a1(P, 1, c) - p_a1(P, 0, c)) for c in [0, 1]))   # 观察 c
+print(np.array(diffs).reshape(3, 2))   # = ${jn.map(x=>F(x)).join(' ')}：每行一种连接，左边不观察 c，右边观察 c；0 表示 a 和 b 独立`],
+[3,`# 第 4 步：图像去噪：能量 E = −β Σ 相邻 xᵢxⱼ − η Σ xᵢyᵢ，用 ICM 逐个像素取能量更低的值
+H, W = 32, 48
+jj, ii = np.mgrid[0:H, 0:W]
+r2 = (ii - 17) ** 2 + (jj - 16) ** 2
+img = np.where(((r2 >= 25) & (r2 <= 121)) | ((ii >= 26) & (ii <= 42) & (jj >= 13) & (jj <= 19)), 1, -1)   # 圆环加横条，+1 为零件
+y = np.where(rng.random((H, W)) < noise, -img, img)   # 随机翻转一部分像素
+def energy(x):
+    return -beta * (np.sum(x[:, 1:] * x[:, :-1]) + np.sum(x[1:] * x[:-1])) - eta * np.sum(x * y)
+x = y.copy()
+for sweep in range(1, 21):   # 按行扫描，直到没有像素再改变（最多 20 遍）
+    changed = 0
+    for j, i in product(range(H), range(W)):
+        s = sum(x[jj2, ii2] for jj2, ii2 in [(j, i - 1), (j, i + 1), (j - 1, i), (j + 1, i)] if 0 <= jj2 < H and 0 <= ii2 < W)
+        q = beta * s + eta * y[j, i]
+        v = 1 if q > 0 else -1 if q < 0 else x[j, i]
+        changed += v != x[j, i]
+        x[j, i] = v
+    if not changed:
+        break
+print(f"{100 * np.mean(y != img):.1f}% {100 * np.mean(x != img):.1f}% {energy(y):.1f} {energy(x):.1f}")   # 接近 页面上的 ${F(100*d.errY,1)}% ${F(100*d.errX,1)}% ${F(d.eY,1)} ${F(d.eX,1)}：错误像素比例（加噪 / 恢复）、能量（加噪 / 恢复）；噪声是随机的，数值会有出入`],
+[4,`# 第 5 步：8 个结点、每个 3 种状态的链，x₁ = 0、x₈ = 2 已观测；用前向、后向消息求 p(x₄)（公式推演 5）
+N, K = 8, 3
+psi = np.where(np.eye(K) == 1, 1.0, np.exp(-J))   # 相邻结点相同为 1，不同为 e^(−J)
+ev = [np.eye(K)[0]] + [np.ones(K)] * (N - 2) + [np.eye(K)[2]]   # 观测：把不可能的状态乘以 0
+alpha = [ev[0]]
+for n in range(1, N):
+    alpha.append((alpha[-1] @ psi) * ev[n])   # 前向消息
+beta_msg = [np.ones(K)]
+for n in range(N - 2, -1, -1):
+    beta_msg.insert(0, psi @ (ev[n + 1] * beta_msg[0]))   # 后向消息
+m = alpha[3] * beta_msg[3]
+print(m / m.sum())   # = ${A(c.marg[3])}：p(x₄)
+brute = np.zeros(K)   # 对照：逐项求和全部 3⁸ = 6561 种组合
+for xs in product(range(K), repeat=N):
+    w = np.prod([ev[n][xs[n]] for n in range(N)]) * np.prod([psi[xs[n - 1], xs[n]] for n in range(1, N)])
+    brute[xs[3]] += w
+print(brute / brute.sum())   # = ${A(c.marg[3])}：结果一样，但消息传递只要 2 × 7 × 9 = 126 次乘法`]]};
+CODE_NEAR.pgm=p=>{const b=simBounds(s=>{const d=pgmDenoise(p,s);return[100*d.errY,100*d.errX,d.eY,d.eX]},150);return[[b[0],b[1],b[2],b[3]]]};
 
 function codeText(m=state.module,p=state.params[m]){return CODES[m]?CODES[m](p).map(c=>c[1]).join('\n\n'):''}
 function renderCode(){const f=CODES[state.module];if(!f)return;const hl=t=>esc(t).replace(/(^|[ \t])(# [^\n]*)/gm,'$1<span class="code-comment">$2</span>');

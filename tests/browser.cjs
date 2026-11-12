@@ -360,7 +360,8 @@ function inspect() {
     prints.forEach((t, i) => {
       const got = nums(run[i]);
       if (t.startsWith('=')) { const want = nums(t.slice(1).split(/[；：，]/)[0]); assert(JSON.stringify(got) === JSON.stringify(want), `${where}: python prints ${run[i].trim()} for "${t}"`); return; }
-      const b = c.near[k++];
+      let b = c.near[k++];
+      if (b[0] === '发散') { if (run[i].trim() === '发散') return; b = b.slice(1); } // the run may blow up for some random numbers
       assert(got.length > 0, `${where}: "${t}" printed no number`);
       got.forEach((v, j) => { const [lo, hi] = b[Math.min(j, b.length - 1)]; assert(v >= lo && v <= hi, `${where}: ${run[i].trim()} outside [${lo}, ${hi}] for "${t}"`); });
     });
