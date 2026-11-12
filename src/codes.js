@@ -1351,3 +1351,103 @@ chain = [chained(n_mid) for _ in range(40)]
 print(f"{np.log(s1):.3f}")   # = ${F(Math.log(HMC_S1))}：真实值
 print(f"{np.mean(direct):.3f} {np.std(direct, ddof=1):.3f} {np.mean(chain):.3f} {np.std(chain, ddof=1):.3f}")   # 接近 页面上的 ${b.slice(4).map(x=>F(x)).join(' ')}：直接估计、链式估计各 40 次的平均和标准差`]]};
 CODE_NEAR.hmc=p=>{const a=simBounds(s=>hmcCodeSims(p,s),40),b=simBounds(s=>hmcCodeSims2(p,s),60);return[[a[0],a[1]],[a[2],a[3]],[b[0],b[1],b[2],b[3]],[b[4],b[5],b[6],b[7]]]};
+const pcaCodeSim=(p,s)=>{const raw=pcaData(p,s),k=10**p.logk,st=pcaStats(raw),pr=pcaProject(raw,st,p.theta*PI/180),sk=pcaStats(raw.map(([x,y])=>[x,k*y])),w=pcaWhiten(raw,st),q=Math.sqrt(-2*Math.log(.05)),inside=w.filter(([a,b])=>a*a+b*b<=q*q).length;
+ return[pr.variance,pcaAngle(st.angle),st.l1,pr.J,st.trace,st.l2,pcaAngle(sk.angle),100*sk.l1/sk.trace,1+Math.abs(st.r),1-Math.abs(st.r),100*inside/raw.length]};
+CODES.pca=p=>{const S_=[[p.sx*p.sx,p.rho*p.sx*p.sy],[p.rho*p.sx*p.sy,p.sy*p.sy]],e=eigen2(S_[0][0],S_[0][1],S_[1][1]),pg=pcaCodeSim(p,state.seed),f=(i,d=3)=>F(pg[i],d);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+theta = ${pyNum(p.theta)}   # 投影方向，单位度
+sx, sy, rho = ${pyNum(p.sx)}, ${pyNum(p.sy)}, ${pyNum(p.rho)}   # 两个方向的标准差 / mm、相关系数
+n = ${Math.round(p.n)}   # 样本数
+k = 10 ** ${pyNum(p.logk)}   # y 的单位换算系数（第 4 步）
+
+a, b = rng.standard_normal((2, n))   # 抽样：和“二维高斯分布”页一样
+X = np.column_stack([sx * a, sy * (rho * a + np.sqrt(1 - rho ** 2) * b)])
+def stats(X):   # 样本协方差 S（除以 N）和它的特征分解，特征值从大到小
+    Xc = X - X.mean(axis=0)
+    S = Xc.T @ Xc / len(X)
+    lam, U = np.linalg.eigh(S)
+    return S, lam[::-1], U[:, ::-1]
+angle = lambda u: np.degrees(np.arctan2(u[1], u[0])) % 180   # 方向的角度，折算到 [0°, 180°)
+S, lam, U = stats(X)
+u = np.array([np.cos(np.radians(theta)), np.sin(np.radians(theta))])   # 投影方向的单位向量`],
+[0,`# 第 1 步：把每个样本投影到方向 u 上，投影坐标的方差 = uᵀSu（公式推演 1）
+z = (X - X.mean(axis=0)) @ u
+print(f"{z.var():.3f} {u @ S @ u:.3f}")   # 接近 页面上的 ${f(0)}：两种算法结果相同（投影方差 / mm²）；样本是随机的，数值会有出入`],
+[1,`# 第 2 步：让 uᵀSu 最大的方向，就是 S 最大特征值对应的特征向量（公式推演 2）
+print(f"{angle(U[:, 0]):.1f} {lam[0]:.3f}")   # 接近 页面上的 ${f(1,1)} ${f(2)}：第一主成分的方向（度）、最大特征值
+Sigma = np.array([[sx ** 2, rho * sx * sy], [rho * sx * sy, sy ** 2]])   # 总体协方差，样本多时 S 接近它
+l_true, U_true = np.linalg.eigh(Sigma)
+print(f"{angle(U_true[:, 1]):.1f} {l_true[1]:.3f}")   # = ${F(pcaAngle(e.angle),1)} ${F(e.l1)}：用总体协方差算出的方向和最大特征值`],
+[2,`# 第 3 步：重建误差 J = 平均 ‖xₙ − x̃ₙ‖²；投影方差 + 重建误差 = 总方差 tr S，所以方差最大就是误差最小（公式推演 3、4）
+Xc = X - X.mean(axis=0)
+J = np.mean(np.sum((Xc - np.outer(Xc @ u, u)) ** 2, axis=1))
+print(f"{u @ S @ u:.3f} {J:.3f} {np.trace(S):.3f} {lam[1]:.3f}")   # 接近 页面上的 ${f(0)} ${f(3)} ${f(4)} ${f(5)}：投影方差、重建误差、总方差、最小可能的误差 λ₂`],
+[3,`# 第 4 步：只把 y 的单位换掉（乘以 k），主成分方向就变了；先标准化（相关矩阵）才不受单位影响
+Sk, lk, Uk = stats(X * [1, k])
+r = S[0, 1] / np.sqrt(S[0, 0] * S[1, 1])   # 样本相关系数
+print(f"{angle(Uk[:, 0]):.1f} {100 * lk[0] / lk.sum():.1f}% {1 + abs(r):.2f} {1 - abs(r):.2f}")   # 接近 页面上的 ${f(6,1)} ${f(7,1)}% ${f(8,2)} ${f(9,2)}：换单位后第一主成分的方向和占比，标准化后的两个特征值 1 ± |r|`],
+[4,`# 第 5 步：白化：投影到主轴上，再各自除以 √λ，数据的协方差变成单位矩阵（公式推演 5）
+Y = (X - X.mean(axis=0)) @ U / np.sqrt(lam)
+print(Y.T @ Y / n)   # = [[1.000, 0.000], [0.000, 1.000]]：白化后的协方差
+r95 = np.sqrt(-2 * np.log(0.05))   # 二维标准正态的 95% 圆半径
+print(f"{100 * np.mean(np.sum(Y ** 2, axis=1) <= r95 ** 2):.1f}%")   # 接近 页面上的 ${f(10,1)}%：落在 95% 圆内的样本比例`]]};
+CODE_NEAR.pca=p=>{const b=simBounds(s=>pcaCodeSim(p,s),200),ang=j=>{const x=b[j];return x[1]-x[0]>120?[-1,181]:x};return[[b[0],b[0]],[ang(1),b[2]],[b[0],b[3],b[4],b[5]],[ang(6),b[7],b[8],b[9]],[b[10]]]};
+CODES.ppca=p=>{const sig=p.sig,W=PP_W,wn2=W[0]*W[0]+W[1]*W[1],X0=ppData(state.seed,sig).map(d=>[r4(d.x[0]),r4(d.x[1])]),s0=ppStats(X0),k=Math.round(p.it),th=Math.atan2(s0.u2[1],s0.u2[0])+10*PI/180,E=ppEM(X0,[Math.cos(th),Math.sin(th)],8),Hk=E.hist[k],M=ppML(X0),mw=M.W[0]**2+M.W[1]**2,
+ Dk=kpData(state.seed).map(q=>({x:[r4(q.x[0]),r4(q.x[1])],k:q.k})),KF=kpFit(Dk,p.c,8),tot=KF.lam.reduce((s,v)=>s+Math.max(0,v),0),kc=Math.round(p.kc)-1,big=KF.A[kc].reduce((b,v,i)=>Math.abs(v)>Math.abs(KF.A[kc][b])?i:b,0),sg=KF.A[kc][big]<0?-1:1,
+ ym=[0,1,2].map(g=>{const v=Dk.filter(q=>q.k===g).map(q=>sg*kpProj(KF,q.x,kc));return v.reduce((s,x)=>s+x,0)/v.length}),XY=a=>'['+a.map(q=>'['+pyNum(q[0])+', '+pyNum(q[1])+']').join(', ')+']';return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+sig = ${pyNum(sig)}   # 生成数据的噪声标准差 σ（第 1–3 步）
+it = ${k}   # EM 迭代次数（第 2 步）
+kc = ${kc+1}   # 查看第几个核主成分（第 5 步）
+c = ${pyNum(p.c)}   # 高斯核 exp(−‖x − x'‖²/c) 的宽度（第 4、5 步）
+
+W = np.array([1.2, 0.7])   # 生成模型 x = W z + ε，z ~ N(0, 1)，ε ~ N(0, σ²I)
+# 页面上按这个模型抽的 60 个点（保留 4 位小数）
+X = np.array(${XY(X0)})
+N = len(X)
+Xc = X - X.mean(axis=0)
+S = Xc.T @ Xc / N   # 样本协方差（除以 N）
+lam2, lam1 = np.linalg.eigvalsh(S)`],
+[0,`# 第 1 步：生成模型：沿 W 的方差是 ‖W‖² + σ²，垂直方向只有噪声 σ²；整体协方差 C = WWᵀ + σ²I（公式推演 1）
+C = np.outer(W, W) + sig ** 2 * np.eye(2)
+print(f"{W @ W + sig ** 2:.3f} {sig ** 2:.3f}", C)   # = ${F(wn2+sig*sig)} ${F(sig*sig)} [[${F(W[0]*W[0]+sig*sig)}, ${F(W[0]*W[1])}], [${F(W[0]*W[1])}, ${F(W[1]*W[1]+sig*sig)}]]：沿 W / 垂直方向的方差，C`],
+[1,`# 第 2 步：σ² → 0 时的 EM：E 步把每个点投影到 W 上（ωₙ），M 步按 ωₙ 重新拟合 W，像皮筋一样转到主轴
+a = 0.5 * np.arctan2(2 * S[0, 1], S[0, 0] - S[1, 1])   # 第一主轴的角度
+u1, u2 = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+t0 = np.arctan2(u2[1], u2[0]) + np.radians(10)   # 起点：和第一主轴差 80°
+w = np.array([np.cos(t0), np.sin(t0)])
+for _ in range(it):
+    om = Xc @ w / (w @ w)   # E 步
+    w = om @ Xc / (om @ om)   # M 步
+om = Xc @ w / (w @ w)
+err = np.mean(np.sum((Xc - np.outer(om, w)) ** 2, axis=1))   # 平均“皮筋长度”平方
+print(f"{np.degrees(np.arccos(min(1, abs(w @ u1) / np.linalg.norm(w)))):.2f} {err:.4f} {lam2:.4f}")   # = ${F(ppAngle(Hk.W,E.s.u1),2)} ${F(Hk.err,4)} ${F(E.s.l2,4)}：和第一主轴的夹角（度）、平均皮筋长度平方、它的最小值 λ₂`],
+[2,`# 第 3 步：极大似然解：σ²_ML = λ₂（丢掉的方向的方差），‖W_ML‖² = λ₁ − σ²；后验均值会向内收缩（公式推演 2、3、4）
+s2 = lam2
+W_ml = u1 * np.sqrt(lam1 - s2)
+C = np.outer(W_ml, W_ml) + s2 * np.eye(2)
+log_lik = -N / 2 * (2 * np.log(2 * np.pi) + np.log(np.linalg.det(C)) + np.trace(np.linalg.solve(C, S)))
+print(f"{lam1:.3f} {s2:.3f} {W_ml @ W_ml:.3f} {W_ml @ W_ml / (W_ml @ W_ml + s2):.3f} {log_lik:.2f}")   # = ${F(M.l1)} ${F(M.s2)} ${F(mw)} ${F(mw/(mw+M.s2))} ${F(ppLogLik(X0,M.W,M.s2),2)}：λ₁、σ²_ML、‖W_ML‖²、收缩系数、对数似然`],
+[3,`# 第 4 步：核 PCA：在特征空间里做 PCA，只需要核矩阵；先把它中心化，再求特征值（公式推演 5）
+Z = np.array(${XY(Dk.map(q=>q.x))})   # 三个簇，每簇 30 个点（页面上的，保留 4 位小数）
+K = np.exp(-((Z[:, None, :] - Z[None, :, :]) ** 2).sum(axis=2) / c)
+n = len(Z)
+rm = K.mean(axis=1)
+Kc = K - rm[:, None] - rm[None, :] + rm.mean()   # 中心化
+vals, vecs = np.linalg.eigh(Kc)
+vals, vecs = vals[::-1], vecs[:, ::-1]   # 从大到小
+lam = vals / n   # 特征空间协方差的特征值
+print(" ".join(f"{v:.4f}" for v in lam[:4]), np.sum(lam > 0.01 * lam[0]), f"{lam[:2].sum() / np.maximum(lam, 0).sum():.3f}")   # = ${KF.lam.slice(0,4).map(v=>F(v,4)).join(' ')} ${KF.lam.filter(v=>v>KF.lam[0]*.01).length} ${F((KF.lam[0]+KF.lam[1])/tot)}：前 4 个特征值（远多于数据维度 2 个）、大于 λ₁ 的 1% 的成分数、前两个成分的占比`],
+[4,`# 第 5 步：第 kc 个核主成分的投影 y(x) = Σₙ aₙ k̃(x, xₙ)；特征向量的正负号可以任意取，这里约定绝对值最大的分量为正
+i = kc - 1
+v = vecs[:, i] * np.sign(vecs[np.argmax(np.abs(vecs[:, i])), i])
+a_i = v / np.sqrt(vals[i])   # 归一化：λᵢ N aᵢᵀaᵢ = 1
+y = (K - K.mean(axis=1, keepdims=True) - rm[None, :] + rm.mean()) @ a_i   # 每个点的投影
+print(f"{lam[i]:.4f} {lam[i] / np.maximum(lam, 0).sum():.3f}", [f"{y[g * 30:(g + 1) * 30].mean():.2f}" for g in range(3)])   # = ${F(KF.lam[kc],4)} ${F(KF.lam[kc]/tot)} [${ym.map(v=>"'"+F(v,2)+"'").join(', ')}]：λ、占比、三个簇（左下、上、右）的平均投影`]]};
