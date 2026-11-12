@@ -2197,7 +2197,8 @@ const infoGaussH=s=>.5*(1+Math.log(2*PI*s*s)),infoUnifH=s=>Math.log(Math.sqrt(12
 function infoBinned(s,dl){const K=Math.ceil(10*s/dl+1);let H=0,tot=0;for(let i=-K;i<=K;i++){const pr=normCdf((i+.5)*dl/s)-normCdf((i-.5)*dl/s);tot+=pr;if(pr>0)H-=pr*Math.log(pr)}return{H,tot}}
 // KL divergences between the bimodal p = (N(-2, 0.6^2) + N(2, 0.6^2)) / 2 and q = N(mu, s^2), by the midpoint rule on [-12, 12].
 const INFO_M=2,INFO_S=.6,infoNpdf=(x,m,s)=>Math.exp(-(x-m)*(x-m)/(2*s*s))/(Math.sqrt(2*PI)*s),infoP=x=>.5*infoNpdf(x,-INFO_M,INFO_S)+.5*infoNpdf(x,INFO_M,INFO_S);
-function infoKL(mu,s){const n=4800,a=-12,h=24/n;let pq=0,qp=0;for(let i=0;i<n;i++){const x=a+(i+.5)*h,p=infoP(x),q=infoNpdf(x,mu,s);if(p>1e-300&&q>1e-300){pq+=p*Math.log(p/q)*h;qp+=q*Math.log(q/p)*h}else if(p>1e-300)pq+=p*(Math.log(p)+745)*h;else if(q>1e-300)qp+=q*(Math.log(q)+745)*h}return{pq,qp}}
+function infoKL(mu,s){// in logs, so that a narrow q far from p does not underflow (the old cap at ln q = -745 understated KL(p||q))
+ const n=4800,a=-12,h=24/n,ln=(x,m,sd)=>-(x-m)*(x-m)/(2*sd*sd)-Math.log(Math.sqrt(2*PI)*sd);let pq=0,qp=0;for(let i=0;i<n;i++){const x=a+(i+.5)*h,l1=ln(x,-INFO_M,INFO_S),l2=ln(x,INFO_M,INFO_S),lp=Math.max(l1,l2)+Math.log1p(Math.exp(-Math.abs(l1-l2)))+Math.log(.5),lq=ln(x,mu,s);pq+=Math.exp(lp)*(lp-lq)*h;qp+=Math.exp(lq)*(lq-lp)*h}return{pq,qp}}
 // Best q for each direction. KL(p||q) is minimised by matching the mean and variance of p (mu = 0, s^2 = 2^2 + 0.6^2);
 // KL(q||p) by golden-section searches on mu in [0, 3] and s in [0.2, 3] in turn (the mirror image -mu is equally good).
 function infoGolden(f,a,b){const g=(Math.sqrt(5)-1)/2;let c=b-g*(b-a),d=a+g*(b-a),fc=f(c),fd=f(d);for(let k=0;k<40;k++){if(fc<fd){b=d;d=c;fd=fc;c=b-g*(b-a);fc=f(c)}else{a=c;c=d;fc=fd;d=a+g*(b-a);fd=f(d)}}return(a+b)/2}
@@ -3978,46 +3979,7 @@ mid('ddpm',4,T`生成时从纯噪声出发，每一步先减掉网络猜出的�
 // Navigation follows the chapter order of PRML (modules are defined above in the order they were written).
 const NAV_ORDER='gaussian,bayes,regression,info,beta,kde,blr,classification,lincls,descent,nn,gp,svm,rvm,pgm,sumprod,gmm,vi,mcmc,hmc,pca,ppca,hmm,kalman,ens,lt,rl,ddpm'.split(',');{const o={};for(const k of NAV_ORDER)if(topics[k])o[k]=topics[k];for(const k of Object.keys(topics))if(!o[k])o[k]=topics[k];for(const k of Object.keys(topics))delete topics[k];Object.assign(topics,o);}
 // The table of contents is split into parts (same order as NAV_ORDER). Only the part being studied is expanded.
-// Code tab: a short Python (NumPy) program per topic, written with the current slider values.
-// CODES[module](p) returns sections [step, text]; step -1 belongs to every step, otherwise the section is highlighted on that step.
-// Numbers in "# = ..." comments are computed here from the same functions as the chart; "# 接近 ..." marks results that depend on the random sample.
-// tests/browser.cjs runs the program with Python and checks both kinds of comment.
-const pyNum=v=>{const t=String(+(+v).toFixed(6));return /[.e]/.test(t)?t:t+'.0'};
-// Like fmt, but an exact tie rounds to even, as NumPy and Python print it (0.5625 -> 0.562).
-const pyFix=(x,d=3)=>{const s=fmt(x,d),e=Math.abs(x).toFixed(100),i=e.indexOf('.')+1+d;if(!/^50*$/.test(e.slice(i))||+e[i-1-(d?0:1)]%2)return s;return(x<0?'-':'')+e.slice(0,d?i:i-1)};
-const CODES={gaussian:p=>{const g=gaussianGeometry(p),N=pyNum,s=g.axes.map(a=>pyFix(a.std,3)),h=g.axes.map(a=>pyFix(a.half,3));return[
-[-1,`import numpy as np
-np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印时保留 3 位小数
-rng = np.random.default_rng(42)
-
-# 本页参数（随滑块变化）
-mu = np.array([${N(p.mx)}, ${N(p.my)}])   # 总体均值 μ / mm
-sx, sy, rho = ${N(p.sx)}, ${N(p.sy)}, ${N(p.rho)}   # 标准差 σx、σy / mm，相关系数 ρ
-n = ${p.n}   # 样本数`],
-[0,`# 第 1 步：抽 n 个二维样本 x ~ N(μ, Σ)（公式推演 1）
-a, b = rng.standard_normal((2, n))   # 两组互相独立的标准正态数
-x = mu[0] + sx * a
-y = mu[1] + sy * (rho * a + np.sqrt(1 - rho**2) * b)   # 混入 a，让 y 和 x 相关
-X = np.column_stack([x, y])   # n 行 2 列，每行一个样本
-print(X.shape)   # = (${p.n}, 2)`],
-[1,`# 第 2 步：样本均值 x̄ = (x₁ + … + xₙ) / n
-xbar = X.mean(axis=0)
-print(xbar)   # 接近 μ = (${pyFix(p.mx,3)}, ${pyFix(p.my,3)})；样本是随机的，和页面上的样本均值不会完全一样`],
-[2,`# 第 3 步：协方差矩阵 Σ（公式推演 2）
-Sigma = np.array([[sx**2,         rho * sx * sy],
-                  [rho * sx * sy, sy**2        ]])
-print(Sigma)   # = [[${pyFix(p.sx*p.sx,3)}, ${pyFix(p.rho*p.sx*p.sy,3)}], [${pyFix(p.rho*p.sx*p.sy,3)}, ${pyFix(p.sy*p.sy,3)}]]；右上角就是 cov(x, y) = ρ σx σy
-print(np.cov(X.T))   # 接近 Σ：用样本估计的协方差`],
-[3,`# 第 4 步：特征分解 Σ = U Λ Uᵀ，看椭圆的主方向（公式推演 3）
-lam, U = np.linalg.eigh(Sigma)   # 特征值从小到大排
-lam, U = lam[::-1], U[:, ::-1]   # 改成从大到小
-q = -2 * np.log(0.05)   # = 5.991：二维高斯 95% 区域的边界
-print(np.sqrt(lam))   # = (${s[0]}, ${s[1]})：主方向标准差 σ₁、σ₂
-print(np.sqrt(q * lam))   # = (${h[0]}, ${h[1]})：95% 椭圆的半轴长 a₁、a₂`],
-[4,`# 第 5 步：有多少样本落在 95% 椭圆里（公式推演 4）
-D = X - mu
-d2 = np.sum(D @ np.linalg.inv(Sigma) * D, axis=1)   # 每个样本的 (x-μ)ᵀ Σ⁻¹ (x-μ)
-print(f"{np.mean(d2 <= q):.3f}")   # 接近 0.95`]]}};
+/*__CODES_JS__*/
 function codeText(m=state.module,p=state.params[m]){return CODES[m]?CODES[m](p).map(c=>c[1]).join('\n\n'):''}
 function renderCode(){const f=CODES[state.module];if(!f)return;const hl=t=>esc(t).replace(/(^|[ \t])(# [^\n]*)/gm,'$1<span class="code-comment">$2</span>');
  $('code-view').innerHTML='<div class="code-head"><p>Python · NumPy　高亮的部分对应当前第 '+(state.step+1)+' 步；数字随滑块变化。“= …”是确定的结果，“接近 …”的结果取决于随机样本。</p><button id="code-copy">复制代码</button></div><pre class="code-block"><code>'+f(current()).map(([s,t])=>'<span class="code-sec'+(s===state.step?' now':'')+'">'+hl(t)+'</span>').join('')+'</code></pre>';
@@ -4031,5 +3993,5 @@ document.documentElement.classList.toggle('dark',state.dark);
 {const start=parseHash()||(topics[saved.module]?[saved.module,Math.min(4,Math.max(0,saved.step|0))]:null);if(start&&(start[0]!==state.module||start[1]!==state.step))selectStep(start[0],start[1]);else renderAll();}
 try{addEventListener('hashchange',()=>{const h=parseHash();if(h&&(h[0]!==state.module||h[1]!==state.step))selectStep(h[0],h[1])})}catch{}
 // Exposed pure computations and state enable reproducible offline checks.
-globalThis.PRML={state,lessons,quizBank,derivations,controlSpecs,assemblyConnections,gaussianGeometry,GAUSS95,mathErrors,tex,rich,selectStep,setupExperiment,renderPlot,updateExperiment,renderQuiz,showRecords,frame,gaussSamples,eigen2,bayesHistory,regressionData,fit,predict,mse,lambdaValue,classTheory,classData,logisticFit,crossEntropy,classSeparable,normCdf,sigmoid,classLambda,descentData,descentRun,descentGeometry,descentHessian,descentExcess,descentGradient,descentLoss,DESCENT_OPT,DESCENT_START,pcaData,pcaStats,pcaProject,pcaWhiten,pcaAngle,nnRun,nnAt,nnK,NN_KS,NN_MAX,nnInit,nnPredict,nnLoss,nnBackprop,nnNumGrad,nnFlat,nnUnflat,nnFlip,nnSymmetry,nnCopy,nnTanh,gmmRun,gmmData,gmmTrue,gmmInit,gmmStep,gmmResp,gmmLogLik,gmmDensity,gmmExpNeg,gmmSpike,gmmBest,gmmCrossing,GMM_MAX,GMM_SMIN,gpK,gpChol,gpForward,gpBack,gpData,gpFit,gpFitData,gpPrior,gpEvidenceCurve,GP_GRID,GP_JITTER,topics,defaults,getGeometry:()=>lastGeometry,kfData,kfFilter,kfSteady,kfErrVar,kfRun,kfTuneCurve,KF_N,svmSep,svmOver,svmRing,svmSolve,svmLinear,svmHard,svmSoft,svmDirMargin,svmKernel,svmContour,svmLinK,svmRbfK,SVM_HARD_C,pgmJoint,pgmFuel,pgmJunction,pgmNoisy,pgmICM,pgmEnergy,pgmErr,pgmDenoise,pgmChain,pgmChainBrute,PGM_IMG,PGM_N,PGM_K,viPost,viKL,viBound,viFitQP,viFitPQ,viMeanField,viGaussData,viGaussStats,viExact,viVB,viPdf,mcPt,mcMoments,mcDirect,mcRunning,mcRejectK,mcReject,mcMetro2,mcGibbs2,mcStats2,mcMetro1,mcRightProb,ensBag,ensRegData,ensTrain,ensTest,ensStump,ensAda,ensAdaCurve,ensGini,ensTree,ensTreeEval,ENS_GRID,ltRuns,ltHoeff,ltGuessers,ltSeparate,ltPoints,ltDichotomies,ltChoose,ltSauer,ltCover,ltLogBound,ltVapnik,ltPacN,ltLineData,ltErm,ltPredict,ltSrm,rlTrans,rlQ,rlEvalRandom,rlValueIter,rlEvalPolicy,rlPolicyOf,rlEpisode,rlReturn,rlQLearn,rlQPolicy,rlCurve,rlStates,rlTerminal,rlGreedy,rlStep,DD_BETA,DD_ABAR,DD_MU,ddData,ddForward,ddNoise1d,ddWrongStd,ddPost,ddPostMean,ddEps,ddTrain,ddSample,ddNearest,ddSpread,blrPhi,blrData,blrEig,blrPost,blrPredict,blrKernel,blrEvidence,blrAlphaIter,blrAlphaCurve,blrRms,panelFrame,INFO_Q,INFO_B30,infoFlat,infoH,infoHuffman,infoMult,infoCounts,infoGaussH,infoUnifH,infoLapH,infoBinned,infoKL,infoBestQ,infoChannel,infoP,betaLnGamma,betaLnB,betaPdf,betaTosses,betaPost,betaDecomp,dirCounts,dirLnPdf,betaSig,betaSoftplus,betaLogitDens,BETA_MU,DIR_P,kdeTrue,kdeTrueCdf,kdeData,kdeHist,kdeHistAt,kdeBox,kdeGauss,kdeIse,kdeLoo,kdeRegion,kdeKnn,knnData,knnClass,knnBayes,lcSolve,lcLsData,lcLeastSq,lcLogistic,lcErrs,lcFiData,lcFisher,lcJ,lcAng,lcPcData,lcPerceptron,lcNovikoff,lcXorData,lcLaplace,lcLnF,rvmData,rvmBasis,rvmInv,rvmPost,rvmFit,rvmPredict,rvmGp,rvmTwo,rvmLambda,rvmAlphaOpt,spData,spPhi,spPsi,spNode,spChain,spBrute,spLogP,spViterbi,spTree,spTreeBrute,spTable,HMC_NORM,hmcPt,hmcE,hmcdE,hmcSliceStep,hmcSliceChain,hmcSliceSet,hmcLeap,hmc1d,hmcIntegrators,hmcG2,hmc2d,hmcAccCurve,hmcAlpha,hmcChain,hmcChainRuns,PP_W,ppData,ppStats,ppML,ppLogLik,ppPost,ppEM,ppAngle,kpData,kpK,kpEig,kpFit,kpProj,HMM_MU,hmmA,hmmPi,hmmEm,hmmData,hmmModel,hmmFB,hmmNaive,hmmViterbi,hmmLogJoint,hmmEM,hmmInit,aids,prereqs,aidOf,tourGo,kdeCurves,kdeCurvesDirect,STEP_CONTROLS,stepKeys,CODES,codeText,pyNum,pyFix,presetBank,NAV_GROUPS,TOPIC_PRE,citeOut,parseHash};
+globalThis.PRML={state,lessons,quizBank,derivations,controlSpecs,assemblyConnections,gaussianGeometry,GAUSS95,mathErrors,tex,rich,selectStep,setupExperiment,renderPlot,updateExperiment,renderQuiz,showRecords,frame,gaussSamples,eigen2,bayesHistory,regressionData,fit,predict,mse,lambdaValue,classTheory,classData,logisticFit,crossEntropy,classSeparable,normCdf,sigmoid,classLambda,descentData,descentRun,descentGeometry,descentHessian,descentExcess,descentGradient,descentLoss,DESCENT_OPT,DESCENT_START,pcaData,pcaStats,pcaProject,pcaWhiten,pcaAngle,nnRun,nnAt,nnK,NN_KS,NN_MAX,nnInit,nnPredict,nnLoss,nnBackprop,nnNumGrad,nnFlat,nnUnflat,nnFlip,nnSymmetry,nnCopy,nnTanh,gmmRun,gmmData,gmmTrue,gmmInit,gmmStep,gmmResp,gmmLogLik,gmmDensity,gmmExpNeg,gmmSpike,gmmBest,gmmCrossing,GMM_MAX,GMM_SMIN,gpK,gpChol,gpForward,gpBack,gpData,gpFit,gpFitData,gpPrior,gpEvidenceCurve,GP_GRID,GP_JITTER,topics,defaults,getGeometry:()=>lastGeometry,kfData,kfFilter,kfSteady,kfErrVar,kfRun,kfTuneCurve,KF_N,svmSep,svmOver,svmRing,svmSolve,svmLinear,svmHard,svmSoft,svmDirMargin,svmKernel,svmContour,svmLinK,svmRbfK,SVM_HARD_C,pgmJoint,pgmFuel,pgmJunction,pgmNoisy,pgmICM,pgmEnergy,pgmErr,pgmDenoise,pgmChain,pgmChainBrute,PGM_IMG,PGM_N,PGM_K,viPost,viKL,viBound,viFitQP,viFitPQ,viMeanField,viGaussData,viGaussStats,viExact,viVB,viPdf,mcPt,mcMoments,mcDirect,mcRunning,mcRejectK,mcReject,mcMetro2,mcGibbs2,mcStats2,mcMetro1,mcRightProb,ensBag,ensRegData,ensTrain,ensTest,ensStump,ensAda,ensAdaCurve,ensGini,ensTree,ensTreeEval,ENS_GRID,ltRuns,ltHoeff,ltGuessers,ltSeparate,ltPoints,ltDichotomies,ltChoose,ltSauer,ltCover,ltLogBound,ltVapnik,ltPacN,ltLineData,ltErm,ltPredict,ltSrm,rlTrans,rlQ,rlEvalRandom,rlValueIter,rlEvalPolicy,rlPolicyOf,rlEpisode,rlReturn,rlQLearn,rlQPolicy,rlCurve,rlStates,rlTerminal,rlGreedy,rlStep,DD_BETA,DD_ABAR,DD_MU,ddData,ddForward,ddNoise1d,ddWrongStd,ddPost,ddPostMean,ddEps,ddTrain,ddSample,ddNearest,ddSpread,blrPhi,blrData,blrEig,blrPost,blrPredict,blrKernel,blrEvidence,blrAlphaIter,blrAlphaCurve,blrRms,panelFrame,INFO_Q,INFO_B30,infoFlat,infoH,infoHuffman,infoMult,infoCounts,infoGaussH,infoUnifH,infoLapH,infoBinned,infoKL,infoBestQ,infoChannel,infoP,betaLnGamma,betaLnB,betaPdf,betaTosses,betaPost,betaDecomp,dirCounts,dirLnPdf,betaSig,betaSoftplus,betaLogitDens,BETA_MU,DIR_P,kdeTrue,kdeTrueCdf,kdeData,kdeHist,kdeHistAt,kdeBox,kdeGauss,kdeIse,kdeLoo,kdeRegion,kdeKnn,knnData,knnClass,knnBayes,lcSolve,lcLsData,lcLeastSq,lcLogistic,lcErrs,lcFiData,lcFisher,lcJ,lcAng,lcPcData,lcPerceptron,lcNovikoff,lcXorData,lcLaplace,lcLnF,rvmData,rvmBasis,rvmInv,rvmPost,rvmFit,rvmPredict,rvmGp,rvmTwo,rvmLambda,rvmAlphaOpt,spData,spPhi,spPsi,spNode,spChain,spBrute,spLogP,spViterbi,spTree,spTreeBrute,spTable,HMC_NORM,hmcPt,hmcE,hmcdE,hmcSliceStep,hmcSliceChain,hmcSliceSet,hmcLeap,hmc1d,hmcIntegrators,hmcG2,hmc2d,hmcAccCurve,hmcAlpha,hmcChain,hmcChainRuns,PP_W,ppData,ppStats,ppML,ppLogLik,ppPost,ppEM,ppAngle,kpData,kpK,kpEig,kpFit,kpProj,HMM_MU,hmmA,hmmPi,hmmEm,hmmData,hmmModel,hmmFB,hmmNaive,hmmViterbi,hmmLogJoint,hmmEM,hmmInit,aids,prereqs,aidOf,tourGo,kdeCurves,kdeCurvesDirect,STEP_CONTROLS,stepKeys,CODES,CODE_NEAR,codeText,pyNum,pyFix,presetBank,NAV_GROUPS,TOPIC_PRE,citeOut,parseHash};
 
