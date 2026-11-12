@@ -1801,3 +1801,193 @@ print(k_srm, f"{bounds[k_srm]:.3f}", k_test, f"{res[k_test][1]:.3f} {res[16][0]:
 CODE_NEAR.lt=p=>{const l=Math.round(p.l),N=Math.max(1,Math.round(10**p.logN)),e=ltHoeff(l,p.delta),a=simBounds(s=>[ltRuns(s,200,l).filter(r=>Math.abs(r[l-1]-LT_P)>=e).length],80),
  b=simBounds(s=>{const mn=Math.min(...ltGuessers(s,N,l));return[mn,.5-mn]},Math.max(12,Math.min(80,Math.round(4e6/(N*l))))),c=simBounds(s=>{const S=ltSrm(s,l,p.delta),bk=S.reduce((x,y)=>y.bound<x.bound?y:x),tk=S.reduce((x,y)=>y.test<x.test?y:x);return[bk.k,bk.bound,tk.k,tk.test,S[16].train,S[16].test]},40);
  return[[a[0]],[b[0],b[1]],c]};
+// RL: 1000 random walks from the start (mean discounted return, share ending at the goal / in a pit).
+function rlCodeWalk(seed,g,slip){const r=rng(seed);let sg=0,ng=0,np=0;for(let e=0;e<1000;e++){let s=RL_START,G=0,disc=1;for(let t=0;t<60&&!rlTerminal(s);t++){s=rlStep(s,Math.min(3,Math.floor(r()*4)),slip,r);G+=disc*rlReward(s);disc*=g}sg+=G;ng+=s===RL_GOAL;np+=RL_PITS.includes(s)}return[sg/1000,ng/1000,np/1000]}
+// RL: Q-learning runs for step 4 (this page's epsilon) and step 5 (epsilon 0.05 / 0.2 / 0.5): true value of the greedy policy,
+// cells that agree with the optimal policy, mean return of the last 100 episodes.
+function rlCodeQL(seed,g,slip,n){const Vs=rlCached(['vi',g,slip].join(),()=>rlValueIter(g,slip,200)).hist[200],pis=rlPolicyOf(Vs,g,slip),live=rlStates().filter(s=>!rlTerminal(s));
+ return eps=>{const L=rlQLearn(seed,g,slip,eps,.1,n,Math.max(1,n)),pi=rlQPolicy(L.snaps[L.snaps.length-1]),m=n?L.rets.slice(Math.max(0,n-100)).reduce((a,b)=>a+b,0)/Math.min(100,n):NaN;
+  return[rlEvalPolicy(pi,g,slip)[RL_START],live.filter(s=>pi[s]===pis[s]).length,m]}}
+function rlCodeSim(p,s){const g=p.gamma,n=Math.round(p.n/10)*10,run=rlCodeQL(s,g,p.slip,n),a=run(p.eps),b=[.05,.2,.5].map(run);return[...a,...b.map(x=>x[0]),...b.map(x=>x[2])]}
+CODES.rl=p=>{const g=p.gamma,slip=p.slip,K=Math.round(p.k),n=Math.round(p.n/10)*10,eps=p.eps,E=rlEpisode(state.seed,slip),G=rlReturn(E.rew,g),sum=E.rew.reduce((a,b)=>a+b,0),
+ ev=rlCached(['eval',g,slip].join(),()=>rlEvalRandom(g,slip,200)),vi=rlCached(['vi',g,slip].join(),()=>rlValueIter(g,slip,200)),conv=R=>R.delta.findIndex((d,i)=>i>0&&d<1e-3),
+ live=rlStates().filter(s=>!rlTerminal(s)),piK=rlPolicyOf(vi.hist[K],g,slip),Vs=vi.hist[200],
+ wk=rlCodeWalk(state.seed,g,slip),pg=rlCodeSim(p,state.seed),f=(i,d=3)=>Number.isFinite(pg[i])?F(pg[i],d):'—';return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+gamma = ${pyNum(g)}   # 折扣因子 γ
+slip = ${pyNum(slip)}   # 打滑概率：向左右两侧各滑开 slip/2
+k = ${K}   # 迭代轮数（第 2、3 步）
+n = ${n}   # Q 学习的回合数（第 4、5 步）
+eps = ${pyNum(eps)}   # 探索率 ε（第 4 步）
+
+# 6 × 4 的网格，格子编号 s = 行 × 6 + 列（第 0 行在最下面）：起点 0，工位 5（+10），掉落区 2、3（−10），障碍 14，其余每走一步 −0.4
+W, H, START, GOAL, PITS, WALL = 6, 4, 0, 5, (2, 3), 14
+DIRS = [(0, 1), (1, 0), (0, -1), (-1, 0)]   # 动作 0、1、2、3 = 上、右、下、左
+terminal = lambda s: s == GOAL or s in PITS
+reward = lambda s2: 10.0 if s2 == GOAL else -10.0 if s2 in PITS else -0.4   # 奖励看走到了哪一格
+def move(s, d):   # 出界或撞上障碍就留在原地
+    x, y = s % W + DIRS[d][0], s // W + DIRS[d][1]
+    if not (0 <= x < W and 0 <= y < H) or y * W + x == WALL:
+        return s
+    return y * W + x
+def step(s, a):   # 模拟走一步：按想走的方向走的概率 1 − slip
+    u = rng.random()
+    return move(s, a if u < 1 - slip else (a + 1) % 4 if u < 1 - slip / 2 else (a + 3) % 4)
+P = np.zeros((24, 4, 24))   # 转移概率 P[s, a, s']
+for s in range(24):
+    for a in range(4):
+        for d, pr in ((a, 1 - slip), ((a + 1) % 4, slip / 2), ((a + 3) % 4, slip / 2)):
+            P[s, a, move(s, d)] += pr
+r_next = np.array([reward(t) for t in range(24)])
+cont = np.array([0.0 if terminal(t) else 1.0 for t in range(24)])   # 到了终点就没有以后
+live = np.array([not terminal(s) and s != WALL for s in range(24)])   # 需要做决定的 20 个格子
+Q_of = lambda V: P @ (r_next + gamma * cont * V)   # Q(s, a) = Σ p(s'|s, a)(r(s') + γV(s'))
+greedy = lambda Q: np.argmax(Q >= Q.max(axis=-1, keepdims=True) - 1e-9, axis=-1)   # 取 Q 最大的动作，并列时取编号小的
+def eval_policy(pi):   # 固定策略的精确价值：解线性方程 (I − γP_π)V = r_π
+    Pp, idx, V = P[np.arange(24), pi], np.flatnonzero(live), np.zeros(24)
+    V[idx] = np.linalg.solve(np.eye(len(idx)) - gamma * Pp[np.ix_(idx, idx)], Pp[idx] @ r_next)
+    return V`],
+[0,`# 第 1 步：回报 G = r₁ + γr₂ + γ²r₃ + …：越晚拿到的奖励打的折越多
+path = ${'['+E.path.join(', ')+']'}   # 页面上随机乱走的那次尝试经过的格子（最多 60 步）
+rew = [reward(s) for s in path[1:]]
+G = sum(gamma ** t * r for t, r in enumerate(rew))
+print(len(rew), path[-1], f"{G:.2f} {sum(rew):.2f}")   # = ${E.rew.length} ${E.path[E.path.length-1]} ${F(G,2)} ${F(sum,2)}：走了几步、停下的格子（5 是工位，2、3 是掉落区）、折扣回报、不打折的奖励总和
+res = []   # 再随机乱走 1000 次
+for _ in range(1000):
+    s, G, disc = START, 0.0, 1.0
+    for t in range(60):
+        if terminal(s):
+            break
+        s = step(s, int(rng.integers(4)))
+        G, disc = G + disc * reward(s), disc * gamma
+    res.append((G, s == GOAL, s in PITS))
+res = np.array(res)
+print(f"{res[:, 0].mean():.2f} {res[:, 1].mean():.3f} {res[:, 2].mean():.3f}")   # 接近 页面上的 ${F(wk[0],2)} ${F(wk[1])} ${F(wk[2])}：1000 次的平均折扣回报、到达工位的比例、掉进坑里的比例`],
+[1,`# 第 2 步：策略评估：四个方向各 1/4 的随机策略，反复用 V(s) ← Σₐ ¼ Q(s, a) 同时更新所有格子
+V, hist, delta = np.zeros(24), [np.zeros(24)], [0.0]
+for _ in range(200):
+    V_new = np.where(live, Q_of(V).mean(axis=1), 0.0)
+    delta.append(np.abs(V_new - V).max())
+    V = V_new
+    hist.append(V)
+conv = next((i for i in range(1, 201) if delta[i] < 1e-3), -1)   # 变化第一次小于 0.001 的轮数
+${K?`print(f"{hist[k][START]:.3f} {delta[k]:.4f}", conv)   # = ${F(ev.hist[K][RL_START])} ${F(ev.delta[K],4)} ${conv(ev)}：第 k 轮后起点的 V(S)、这一轮的最大变化、变化小于 0.001 所需轮数`:`print(f"{hist[k][START]:.3f}", conv)   # = ${F(ev.hist[K][RL_START])} ${conv(ev)}：第 0 轮（还没更新）起点的 V(S)、变化小于 0.001 所需轮数`}`],
+[2,`# 第 3 步：价值迭代：把平均换成取最大，V(s) ← maxₐ Q(s, a)，收敛到最优价值 V*；按 V 贪心就得到策略
+V, vhist, vdelta = np.zeros(24), [np.zeros(24)], [0.0]
+for _ in range(200):
+    V_new = np.where(live, Q_of(V).max(axis=1), 0.0)
+    vdelta.append(np.abs(V_new - V).max())
+    V = V_new
+    vhist.append(V)
+vconv = next((i for i in range(1, 201) if vdelta[i] < 1e-3), -1)
+${K?`print(f"{vhist[k][START]:.3f} {vdelta[k]:.4f}", vconv)   # = ${F(vi.hist[K][RL_START])} ${F(vi.delta[K],4)} ${conv(vi)}：第 k 轮后起点的 V(S)、这一轮的最大变化、变化小于 0.001 所需轮数`:`print(f"{vhist[k][START]:.3f}", vconv)   # = ${F(vi.hist[K][RL_START])} ${conv(vi)}：第 0 轮（还没更新）起点的 V(S)、变化小于 0.001 所需轮数`}
+print(greedy(Q_of(vhist[k]))[live])   # = [${live.map(s=>piK[s]).join(' ')}]：第 k 轮的贪心动作，按格子编号排（0 上 1 右 2 下 3 左），就是图上的箭头`],
+[3,`# 第 4 步：Q 学习：不知道转移概率，只靠自己走：Q(s, a) ← Q(s, a) + α(r + γ maxₐ' Q(s', a') − Q(s, a))
+def q_learning(eps, n, alpha=0.1):   # ε-贪心地走，每回合最多 100 步
+    Q, rets = np.zeros((24, 4)), []
+    for _ in range(n):
+        s, G, disc = START, 0.0, 1.0
+        for t in range(100):
+            if terminal(s):
+                break
+            a = int(rng.integers(4)) if rng.random() < eps else int(greedy(Q[s]))
+            s2 = step(s, a)
+            target = reward(s2) + (0.0 if terminal(s2) else gamma * Q[s2].max())
+            Q[s, a] += alpha * (target - Q[s, a])
+            G, disc, s = G + disc * reward(s2), disc * gamma, s2
+        rets.append(G)
+    return Q, np.array(rets)
+V_star = vhist[200]
+pi_star = greedy(Q_of(V_star))   # 最优策略
+Q, rets = q_learning(eps, n)
+pi = greedy(Q)
+print(f"{V_star[START]:.3f}")   # = ${F(Vs[RL_START])}：最优价值 V*(S)
+${n?`print(f"{eval_policy(pi)[START]:.3f}", np.sum(pi[live] == pi_star[live]), f"{rets[-100:].mean():.2f}")   # 接近 页面上的 ${f(0)} ${pg[1]} ${f(2,2)}：n 回合后贪心策略的真实价值、20 个格子里与最优策略动作相同的个数、最近 100 回合的平均回报`:`print(f"{eval_policy(pi)[START]:.3f}", np.sum(pi[live] == pi_star[live]))   # 接近 页面上的 ${f(0)} ${pg[1]}：还没学（Q 全是 0，处处往上走）时策略的真实价值、20 个格子里与最优策略动作相同的个数`}`],
+[4,`# 第 5 步：探索与利用：ε 太小容易困在早期碰巧学到的路线上，ε 太大则训练时总在乱走、平均回报低
+runs = [q_learning(e, n) for e in (0.05, 0.2, 0.5)]
+print(*[f"{eval_policy(greedy(Q))[START]:.2f}" for Q, _ in runs])   # 接近 页面上的 ${f(3,2)} ${f(4,2)} ${f(5,2)}：ε = 0.05、0.2、0.5 学 n 回合后贪心策略的真实价值
+${n?`print(*[f"{r[-100:].mean():.2f}" for _, r in runs])   # 接近 页面上的 ${f(6,2)} ${f(7,2)} ${f(8,2)}：训练时最近 100 回合的平均回报`:`# n = 0 时还没有训练回合，没有平均回报可算`}`]]};
+CODE_NEAR.rl=p=>{const n=Math.round(p.n/10)*10,w=simBounds(s=>rlCodeWalk(s,p.gamma,p.slip),60),reps=Math.max(20,Math.min(60,Math.round(4e4/(n+1)))),b=simBounds(s=>rlCodeSim(p,s),reps),
+  vs=rlCached(['vi',p.gamma,p.slip].join(),()=>rlValueIter(p.gamma,p.slip,200)).hist[200][RL_START];
+ // A learned policy is never better than the optimal one, but now and then much worse: widen the lower side threefold.
+ // Allow for printing with 2 decimals (0.005) and a couple of cells more or fewer.
+ [0,3,4,5].forEach(i=>{b[i]=[vs-3*(vs-b[i][0])-.01,vs+.01]});b[1]=[b[1][0]-2,b[1][1]+2];[2,6,7,8].forEach(i=>{b[i]=[b[i][0]-.005,b[i][1]+.005]});w[0]=[w[0][0]-.005,w[0][1]+.005];
+ return n?[w,[b[0],b[1],b[2]],[b[3],b[4],b[5]],[b[6],b[7],b[8]]]:[w,[b[0],b[1]],[b[3],b[4],b[5]]]};
+// DDPM: training-view numbers (step 4) and the generated samples (step 5) for seed s.
+function ddCodeTrain(s,t){const R=ddTrain(s,Math.max(1,t)),e0=R.P.reduce((a,q)=>a+q.e[0]**2+q.e[1]**2,0)/R.P.length;return[R.loss,e0,R.err]}
+function ddCodeGen(s,lam){const G=ddSample(s,lam),n=G.n,ks=new Set();for(let i=0;i<n;i++)ks.add(ddNearest([G.X[2*i],G.X[2*i+1]]).k);return[ddSpread(G.X,n,0),ks.size]}
+CODES.ddpm=p=>{const t=Math.round(p.t),tt=Math.max(1,t),x0=p.x0,lam=p.lam,e=p.e,ab=DD_ABAR[t],abT=DD_ABAR[tt],ab1=DD_ABAR[tt-1],b=DD_BETA[tt],xt=Math.sqrt(abT)*x0+Math.sqrt(1-abT)*e,P=ddPost(tt,xt,x0),
+ half=DD_ABAR.findIndex(a=>a<.5),tiny=DD_ABAR.findIndex(a=>a<.01),sd=Math.sqrt(1-abT),
+ v=ddCached(['n1',state.seed,tt].join(),()=>ddNoise1d(state.seed,tt));let sm=0,sq=0;for(const q of v){sm+=q;sq+=q*q}const mm=sm/v.length,ss=Math.sqrt(sq/v.length-mm*mm),
+ tr=ddCodeTrain(state.seed,t),gen=ddCached(['code',state.seed,lam].join(),()=>ddCodeGen(state.seed,lam)),sg=t?lam*Math.sqrt((1-DD_ABAR[t-1])/(1-DD_ABAR[t])*DD_BETA[t]):0;return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+t = ${t}   # 扩散步 t
+x0 = ${pyNum(x0)}   # 一维例子的 x₀（第 2、3 步）
+lam = ${pyNum(lam)}   # 随机项倍数 λ（第 5 步）
+e = ${pyNum(e)}   # 一维例子的噪声 ε（第 3 步）
+
+T = 1000
+beta = np.concatenate([[0.0], np.linspace(1e-4, 0.02, T)])   # β₁ … β_T 线性增大；beta[0] 只是占位
+abar = np.cumprod(1 - beta)   # ᾱₜ = (1 − β₁)(1 − β₂)…(1 − βₜ)
+# 二维数据：沿螺旋排开的 40 个小高斯团（标准差 0.05）
+u = np.arange(40) / 39
+MU = np.stack([(0.2 + 0.8 * u) * np.cos(np.pi / 2 + 2.5 * np.pi * u), (0.2 + 0.8 * u) * np.sin(np.pi / 2 + 2.5 * np.pi * u)], axis=1)
+S = 0.05
+def x0_hat(x, t):   # 理想的网络：按混合分布精确算出 E[x₀ | xₜ]（页面用它代替训练好的 U-Net）
+    sa, v = np.sqrt(abar[t]), abar[t] * S ** 2 + 1 - abar[t]   # p(xₜ | 第 k 团) = N(√ᾱₜ μₖ, v I)
+    l = -((x[:, None, :] - sa * MU) ** 2).sum(-1) / (2 * v)
+    w = np.exp(l - l.max(axis=1, keepdims=True))
+    w /= w.sum(axis=1, keepdims=True)   # xₜ 来自各团的概率
+    m = w @ MU
+    return m + sa * S ** 2 / v * (x - sa * m)
+eps_star = lambda x, t: (x - np.sqrt(abar[t]) * x0_hat(x, t)) / np.sqrt(1 - abar[t])   # 对应的“猜噪声”ε*`],
+[0,`# 第 1 步：前向过程每步 xₜ = √(1 − βₜ) xₜ₋₁ + √βₜ ε：信号乘 √ᾱₜ 越缩越小，噪声越加越多
+${t?`print(f"{beta[t]:.5f} {abar[t]:.4f} {np.sqrt(abar[t]):.3f} {np.sqrt(1 - abar[t]):.3f}")   # = ${F(DD_BETA[t],5)} ${F(ab,4)} ${F(Math.sqrt(ab))} ${F(Math.sqrt(1-ab))}：第 t 步的 βₜ、ᾱₜ、信号系数 √ᾱₜ、噪声系数 √(1 − ᾱₜ)`:`print(f"{abar[t]:.4f} {np.sqrt(abar[t]):.3f} {np.sqrt(1 - abar[t]):.3f}")   # = ${F(ab,4)} ${F(Math.sqrt(ab))} ${F(Math.sqrt(1-ab))}：t = 0 还没加噪：ᾱ₀、信号系数、噪声系数`}
+print(np.argmax(abar < 0.5), np.argmax(abar < 0.01), f"{abar[T]:.1e}")   # = ${half} ${tiny} ${DD_ABAR[DD_T].toExponential(1).replace(/e([-+])(\d)$/,'e$10$2')}：信号能量 ᾱₜ 第一次低于一半、低于 1% 的步数，以及最后的 ᾱ_T（几乎是纯噪声）`],
+[1,`# 第 2 步：一步到位：xₜ = √ᾱₜ x₀ + √(1 − ᾱₜ) ε；拿 4000 条一维链一步步加噪来验证
+tt = max(1, t)   # t = 0 时按 t = 1 算
+x = np.full(4000, x0)
+for s in range(1, tt + 1):
+    x = np.sqrt(1 - beta[s]) * x + np.sqrt(beta[s]) * rng.standard_normal(4000)
+print(f"{x.mean():.4f} {x.std():.4f}")   # 接近 页面上的 ${F(Math.sqrt(abT)*x0+mm,4)} ${F(ss,4)}：模拟的均值和标准差
+wrong = np.sum(np.sqrt(beta[1:tt + 1] * abar[tt] / abar[1:tt + 1]))   # 错误做法：把每步噪声的标准差直接相加
+print(f"{np.sqrt(abar[tt]) * x0:.4f} {np.sqrt(1 - abar[tt]):.4f} {wrong:.4f}")   # = ${F(Math.sqrt(abT)*x0,4)} ${F(sd,4)} ${F(ddWrongStd(tt),4)}：公式的均值 √ᾱₜ x₀、标准差 √(1 − ᾱₜ)、错误做法的标准差（方差才能相加）`],
+[2,`# 第 3 步：已知 x₀ 时，反向一步 q(xₜ₋₁ | xₜ, x₀) 是高斯，均值是 xₜ 和 x₀ 的加权
+xt = np.sqrt(abar[tt]) * x0 + np.sqrt(1 - abar[tt]) * e
+ct = np.sqrt(1 - beta[tt]) * (1 - abar[tt - 1]) / (1 - abar[tt])
+c0 = np.sqrt(abar[tt - 1]) * beta[tt] / (1 - abar[tt])
+mu = ct * xt + c0 * x0
+print(f"{xt:.4f} {mu:.4f} {ct:.3f} {c0:.3f} {(1 - abar[tt - 1]) / (1 - abar[tt]):.3f}")   # = ${F(xt,4)} ${F(P.mu,4)} ${F(P.ct)} ${F(P.c0)} ${F(P.v/b)}：xₜ、后验均值 μ̃ₜ、xₜ 与 x₀ 的权重、β̃ₜ / βₜ
+${tt>1?`prec = (1 - beta[tt]) / beta[tt] + 1 / (1 - abar[tt - 1])   # 公式推演 4：两个高斯相乘，精度相加
+mu2 = (np.sqrt(1 - beta[tt]) * xt / beta[tt] + np.sqrt(abar[tt - 1]) * x0 / (1 - abar[tt - 1])) / prec
+`:''}mu3 = (xt - beta[tt] / np.sqrt(1 - abar[tt]) * e) / np.sqrt(1 - beta[tt])   # 公式推演 5：用噪声 ε 代替 x₀
+${tt>1?`print(f"{mu2:.4f} {mu3:.4f} {1 / prec / beta[tt]:.3f}")   # = ${F(P.mu,4)} ${F(P.mu,4)} ${F(P.v/b)}：三种算法得到同一个均值和 β̃ₜ / βₜ`:`print(f"{mu3:.4f}")   # = ${F(P.mu,4)}：用噪声算出的均值与上面相同（t = 1 时 ᾱ₀ = 1，精度相加的式子不适用）`}`],
+[3,`# 第 4 步：训练就是让网络从 xₜ 猜出加进去的噪声 ε；这里用理想网络 ε*，看损失有多小
+k = rng.integers(40, size=400)
+X0 = MU[k] + S * rng.standard_normal((400, 2))   # 400 个训练点
+eps = rng.standard_normal((400, 2))
+sa, sb = np.sqrt(abar[tt]), np.sqrt(1 - abar[tt])
+Xt = sa * X0 + sb * eps   # 一步到位加噪
+h = eps_star(Xt, tt)
+X0_hat = (Xt - sb * h) / sa   # 由猜出的噪声倒推 x₀
+print(f"{((eps - h) ** 2).sum(1).mean():.3f} {(eps ** 2).sum(1).mean():.3f} {np.linalg.norm(X0_hat - X0, axis=1).mean():.3f}")   # 接近 页面上的 ${F(tr[0])} ${F(tr[1])} ${F(tr[2])}：理想网络的损失、总猜 0 的损失（约等于 2）、x̂₀ 与真实 x₀ 的平均距离`],
+[4,`# 第 5 步：生成：从纯噪声出发，每步 xₜ₋₁ = (xₜ − βₜ/√(1 − ᾱₜ) ε*) / √(1 − βₜ) + λσₜ z，σₜ² = β̃ₜ
+${t?`print(f"{lam * np.sqrt((1 - abar[t - 1]) / (1 - abar[t]) * beta[t]):.4f}")   # = ${F(sg,4)}：第 t 步随机项的标准差 λσₜ`:`# t = 0：已经去噪完成`}
+x = rng.standard_normal((400, 2))
+for s in range(T, 0, -1):
+    sig = lam * np.sqrt((1 - abar[s - 1]) / (1 - abar[s]) * beta[s])
+    x = (x - beta[s] / np.sqrt(1 - abar[s]) * eps_star(x, s)) / np.sqrt(1 - beta[s]) + sig * rng.standard_normal((400, 2))
+d = np.linalg.norm(x[:, None, :] - MU, axis=2)   # 到 40 个团中心的距离
+print(f"{np.sqrt((d.min(axis=1) ** 2).mean()):.3f}", len(set(d.argmin(axis=1))))   # 接近 页面上的 ${F(gen[0])} ${gen[1]}：生成的点离螺旋的均方根距离（数据本身约 0.062）、覆盖了 40 段中的几段`]]};
+CODE_NEAR.ddpm=p=>{const t=Math.round(p.t),tt=Math.max(1,t),m=Math.sqrt(DD_ABAR[tt])*p.x0,sd=Math.sqrt(1-DD_ABAR[tt]),k=6,
+ tr=simBounds(s=>ddCodeTrain(s,t),200),g=simBounds(s=>ddCodeGen(s,p.lam),12);
+ // Mean and standard deviation of 4000 normal draws: within 6 standard errors (plus rounding to 4 decimals).
+ return[[[m-k*sd/Math.sqrt(4000)-1e-4,m+k*sd/Math.sqrt(4000)+1e-4],[sd*(1-k/Math.sqrt(8000))-1e-4,sd*(1+k/Math.sqrt(8000))+1e-4]],tr,[[g[0][0]-.005,g[0][1]+.005],[g[1][0]-2,g[1][1]+2]]]};
