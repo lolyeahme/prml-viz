@@ -1162,3 +1162,192 @@ for i in range(k):
 a_ex = a0 + N / 2   # 真实后验
 b_ex = b0 + np.sum((xd - xb) ** 2) / 2 + l0 * N * (xb - mu0_) ** 2 / (2 * lN)
 print(f"{aN / q_b:.2f} {a_ex / b_ex:.2f} {1 / np.sqrt(q_lam):.3f} {np.sqrt(b_ex / (lN * (a_ex - 1))):.3f}")   # = ${F(q.a/q.b,2)} ${F(E.a/E.b,2)} ${F(1/Math.sqrt(q.lam))} ${F(Math.sqrt(E.b/(E.l*(E.a-1))))}：E[τ]（q / 真实）、μ 的标准差（q / 真实）`]]};
+const mcCodeSim=(p,s)=>{const n=Math.round(p.n),runs=mcDirect(p.d,n,8,s).map(a=>a.reduce((x,y)=>x+y,0)/n),mo=mcMoments(p.d),rej=mcReject(p.d,p.sq,n,s),start=[p.z0,p.z0],M=mcMetro2(p.rho,p.h,n,start,s),sm=mcStats2(M.path.slice(1)),G=mcGibbs2(p.rho,n,start,s),sg=mcStats2(G.full.slice(1)),M1=mcMetro1(p.d,p.h,n,p.z0,s);
+ return[runs[0],Math.sqrt(runs.reduce((a,v)=>a+(v-mo.mean)**2,0)/8),100*rej.acc,100*M.acc,sm.m[0],sm.m[1],sg.m[0],sg.m[1],sg.r,100*M1.acc,M1.switches,M1.right]};
+CODES.mcmc=p=>{const n=Math.round(p.n),mo=mcMoments(p.d),sd=Math.sqrt(mo.v),k=mcRejectK(p.d,p.sq),pg=mcCodeSim(p,state.seed),rho=p.rho,f=(i,d)=>F(pg[i],d);return[
+[-1,`import numpy as np
+from math import erf, sqrt
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+n = ${n}   # 样本数 / 步数
+h = ${pyNum(p.h)}   # 提议的步长
+rho = ${pyNum(rho)}   # 二维高斯的相关系数（第 3、4 步）
+sq = ${pyNum(p.sq)}   # 拒绝采样提议分布的标准差（第 2 步）
+d = ${pyNum(p.d)}   # 两个槽位的距离
+z0 = ${pyNum(p.z0)}   # 起点
+
+# 目标分布：两个槽 0.6 N(−d/2, 0.5²) + 0.4 N(d/2, 0.5²)
+w, mu, s = np.array([0.6, 0.4]), np.array([-d / 2, d / 2]), 0.5
+p_tilde = lambda z: w @ np.exp(-(np.asarray(z, dtype=float)[..., None] - mu) ** 2 / (2 * s * s)).T   # 未归一化，积分 Z_p = √(2π)·0.5
+def sample_target(L):
+    k = (rng.random(L) >= w[0]).astype(int)   # 先抽属于哪个槽，再在槽里抽
+    return mu[k] + s * rng.standard_normal(L)`],
+[0,`# 第 1 步：蒙特卡洛：用 L 个样本的平均估计期望，误差约为 σ/√L（公式推演 1）
+mean_true = w @ mu
+sd_true = np.sqrt(s * s + w @ mu ** 2 - mean_true ** 2)
+print(f"{mean_true:.3f} {sd_true / np.sqrt(n):.3f}")   # = ${F(mo.mean)} ${F(sd/Math.sqrt(n))}：真实均值、理论标准差 σ/√L
+est = np.array([sample_target(n).mean() for _ in range(8)])   # 8 组，每组 n 个样本
+print(f"{est[0]:.3f} {np.sqrt(np.mean((est - mean_true) ** 2)):.3f}")   # 接近 页面上的 ${f(0)} ${f(1)}：第 1 组估计、8 组估计的均方根偏差；随机数不同，数值会有出入`],
+[1,`# 第 2 步：拒绝采样：从 q 里抽 z，再在 [0, k q(z)] 里均匀撒点，落在 p̃(z) 下面的留下（公式推演 2）
+q = lambda z: np.exp(-z * z / (2 * sq * sq)) / (sq * np.sqrt(2 * np.pi))
+grid = -8 + 16 * np.arange(4001) / 4000
+k = np.max(p_tilde(grid) / q(grid)) * 1.0001   # k q(z) 要处处盖住 p̃(z)
+print(f"{k:.2f} {100 * np.sqrt(2 * np.pi) * s / k:.1f}%")   # = ${F(k,2)} ${F(100*MC_ZP/k,1)}%：常数 k、理论接受率 Z_p / k
+z = sq * rng.standard_normal(n)
+u = rng.random(n) * k * q(z)
+print(f"{100 * np.mean(u <= p_tilde(z)):.1f}%")   # 接近 页面上的 ${f(2,1)}%：这 n 个点的接受率`],
+[2,`# 第 3 步：Metropolis：在二维高斯（相关系数 ρ）上随机走一步，按 min(1, p(新)/p(旧)) 决定是否接受（公式推演 3）
+log_p2 = lambda z: -(z[0] ** 2 - 2 * rho * z[0] * z[1] + z[1] ** 2) / (2 * (1 - rho ** 2))
+z, acc, path = np.array([z0, z0]), 0, []
+for _ in range(n):
+    c = z + h * rng.standard_normal(2)   # 提议
+    if np.log(max(rng.random(), 1e-300)) < log_p2(c) - log_p2(z):
+        z, acc = c, acc + 1
+    path.append(z)   # 被拒绝时，旧位置再记一次
+print(f"{h:.2f} {np.sqrt(1 - rho):.2f}")   # = ${F(p.h,2)} ${F(Math.sqrt(1-rho),2)}：步长和最窄方向的标准差 √(1 − ρ)
+print(f"{100 * acc / n:.1f}%", np.mean(path, axis=0))   # 接近 页面上的 ${f(3,1)}% (${f(4,2)}, ${f(5,2)})：接受率、样本均值（真值 (0, 0)）`],
+[3,`# 第 4 步：吉布斯采样：轮流从条件分布 z₁ | z₂ ~ N(ρz₂, 1 − ρ²) 和 z₂ | z₁ 里抽，每一步都接受（公式推演 4、5）
+z, full = np.array([z0, z0]), []
+for _ in range(n):
+    z[0] = rho * z[1] + np.sqrt(1 - rho ** 2) * rng.standard_normal()
+    z[1] = rho * z[0] + np.sqrt(1 - rho ** 2) * rng.standard_normal()
+    full.append(z.copy())
+full = np.array(full)
+print(f"{np.sqrt(1 - rho ** 2):.2f} {np.sqrt(1 + rho):.2f} {1 / (1 - rho):.1f}")   # = ${F(Math.sqrt(1-rho*rho),2)} ${F(Math.sqrt(1+rho),2)} ${F(1/(1-rho),1)}：条件标准差、长轴标准差、近似独立需要间隔的轮数 (L/l)²
+print(full.mean(axis=0), f"{np.corrcoef(full.T)[0, 1]:.2f}")   # 接近 页面上的 (${f(6,2)}, ${f(7,2)}) ${f(8,2)}：样本均值（真值 (0, 0)）、相关系数（真值 ${F(rho,2)}）`],
+[4,`# 第 5 步：两个槽离得远时，小步长的 Metropolis 链会被困在一个槽里，很少跳到另一个
+z, acc, switches, right = z0, 0, 0, 0
+for _ in range(n):
+    c = z + h * rng.standard_normal()
+    if np.log(max(rng.random(), 1e-300)) < np.log(max(p_tilde(c), 1e-300)) - np.log(p_tilde(z)):
+        switches += (c > 0) != (z > 0)
+        z, acc = c, acc + 1
+    right += z > 0
+Phi = lambda t: 0.5 * (1 + erf(t / sqrt(2)))
+print(f"{w @ np.array([1 - Phi(-m / s) for m in mu]):.3f}")   # = ${F(mcRightProb(p.d))}：真实分布落在右槽（z > 0）的概率
+print(f"{100 * acc / n:.1f}%", switches, f"{right / n:.3f}")   # 接近 页面上的 ${f(9,1)}% ${pg[10]} ${f(11)}：接受率、在两槽之间跳转的次数、链落在右槽的比例`]]};
+CODE_NEAR.mcmc=p=>{const b=simBounds(s=>mcCodeSim(p,s),300);return[[b[0],b[1]],[b[2]],[b[3],b[4],b[5]],[b[6],b[7],b[8]],[b[9],b[10],b[11]]]};
+const hmcCodeSims=(p,s)=>{const sl=hmcSliceChain(s,p.w,4000),h1=hmc1d(s,p.eps,Math.round(p.L),5000),zb=HMC_NORM.zb;return[sl.rec.reduce((a,t)=>a+t.evals,0)/4000,sl.zs.filter(z=>z>zb).length/4000,h1.acc,h1.zs.filter(z=>z>zb).length/5000]};
+const hmcCodeSims2=(p,s)=>{const L=Math.round(p.L),g=hmc2d(s,p.eps,L,p.smin,200),st=a=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return[m,Math.sqrt(a.reduce((x,v)=>x+(v-m)**2,0)/(a.length-1))]},n=Math.round(p.nc);return[g.acc,g.macc,g.hj,g.mj,...st(hmcChainRuns(s,p.mu,1,1000,40)),...st(hmcChainRuns(s,p.mu,n,1000,40))]};
+CODES.hmc=p=>{const L=Math.round(p.L),eps=p.eps,n=Math.round(p.nc),I=hmcIntegrators(eps,L),last=P=>P[P.length-1],Hs=[I.eu,I.me,I.lf].map(P=>I.H(last(P))),hf=x=>Math.abs(x)<1e6?'.3f':'.3e',hv=x=>Math.abs(x)<1e6?F(x):E3(x),a=hmcCodeSims(p,state.seed),b=hmcCodeSims2(p,state.seed);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+eps, L = ${pyNum(eps)}, ${L}   # 蛙跳步长 ε、每次的蛙跳步数
+w = ${pyNum(p.w)}   # 切片的初始宽度（第 1 步）
+smin = ${pyNum(p.smin)}   # 二维高斯窄方向的标准差（第 4 步）
+mu = ${pyNum(p.mu)}   # p₁ 的中心（第 5 步）
+n_mid = ${n}   # 中间分布的个数（第 5 步）
+
+# 第 1、2 步的目标：两个峰 p̃(z) = exp(−(z + 1)²/(2·0.55²)) + 0.7 exp(−(z − 1.5)²/(2·0.45²))，能量 E = −ln p̃
+p_tilde = lambda z: np.exp(-(z + 1) ** 2 / (2 * 0.55 ** 2)) + 0.7 * np.exp(-(z - 1.5) ** 2 / (2 * 0.45 ** 2))
+def dE(z):
+    a, b = np.exp(-(z + 1) ** 2 / (2 * 0.55 ** 2)), 0.7 * np.exp(-(z - 1.5) ** 2 / (2 * 0.45 ** 2))
+    return (a * (z + 1) / 0.55 ** 2 + b * (z - 1.5) / 0.45 ** 2) / (a + b)
+zg = -0.5 + 0.001 * np.arange(1501)
+zb = zg[np.argmin(p_tilde(zg))]   # 两峰之间的谷底，右边算右峰
+zz = -6 + 0.001 * np.arange(12001)
+tw = np.where((zz == zz[0]) | (zz == zz[-1]), 0.5, 1.0) * p_tilde(zz)   # 梯形法积分
+right_true = tw[zz > zb].sum() / tw.sum()
+
+def leapfrog(z, r, eps, L, grad):   # 蛙跳：半步动量、整步位置、半步动量（公式推演 2、3）
+    z, r = np.array(z, dtype=float), np.array(r, dtype=float)
+    g = grad(z)
+    for _ in range(L):
+        r -= eps / 2 * g
+        z += eps * r
+        g = grad(z)
+        r -= eps / 2 * g
+    return z, r`],
+[0,`# 第 1 步：切片采样：在 [0, p̃(z)] 里抽一个高度 u，再在 {z : p̃(z) ≥ u} 上均匀地抽新的 z（公式推演 1）
+z, evals, zs = 0.0, 0, []
+for _ in range(4000):
+    u = rng.random() * p_tilde(z)
+    lo = z - w * rng.random()   # 随机放一个宽 w 的窗口
+    hi = lo + w
+    evals += 2
+    while p_tilde(lo) > u:   # 两端还在切片里，就往外扩
+        lo -= w
+        evals += 1
+    while p_tilde(hi) > u:
+        hi += w
+        evals += 1
+    while True:   # 在窗口里抽，抽到切片外就把窗口朝 z 收缩
+        zs_new = lo + rng.random() * (hi - lo)
+        evals += 1
+        if p_tilde(zs_new) >= u:
+            break
+        lo, hi = (zs_new, hi) if zs_new < z else (lo, zs_new)
+    z = zs_new
+    zs.append(z)
+print(f"{right_true:.3f}")   # = ${F(HMC_NORM.right)}：真实分布在右峰的比例
+print(f"{evals / 4000:.2f} {np.mean(np.array(zs) > zb):.3f}")   # 接近 页面上的 ${F(a[0],2)} ${F(a[1])}：每次更新平均算 p̃ 的次数、右峰样本比例`],
+[1,`# 第 2 步：哈密顿蒙特卡洛：每次重新抽动量 r ~ N(0, 1)，沿 H = E(z) + r²/2 走 L 步蛙跳，再按 min(1, e^(H − H*)) 接受
+z, acc, zs = -1.0, 0, []
+for _ in range(5000):
+    r0 = rng.standard_normal()
+    z1, r1 = leapfrog([z], [r0], eps, L, dE)
+    H0 = -np.log(p_tilde(z)) + r0 ** 2 / 2
+    with np.errstate(all="ignore"):
+        H1 = -np.log(p_tilde(z1[0])) + r1[0] ** 2 / 2
+    if np.isfinite(H1) and rng.random() < min(1.0, np.exp(H0 - H1)):
+        z, acc = z1[0], acc + 1
+    zs.append(z)
+print(f"{acc / 5000:.3f} {np.mean(np.array(zs) > zb):.3f}")   # 接近 页面上的 ${F(a[2])} ${F(a[3])}：接受率、右峰样本比例`],
+[2,`# 第 3 步：在 H = (z² + r²)/2 上比较三种积分方法：欧拉法会让能量越来越大，蛙跳法几乎守恒
+H = lambda z, r: (z * z + r * r) / 2
+z, r = 0.0, 1.0
+for _ in range(L):   # 欧拉法：用旧的 r 和 z 同时更新
+    z, r = z + eps * r, r - eps * z
+H_euler = H(z, r)
+z, r = 0.0, 1.0
+for _ in range(L):   # 改进的欧拉法：先更新 r，再用新的 r 更新 z
+    r = r - eps * z
+    z = z + eps * r
+H_mod = H(z, r)
+zl, rl = leapfrog([0.0], [1.0], eps, L, lambda z: z)
+print(f"{H_euler:${hf(Hs[0])}} {H_mod:${hf(Hs[1])}} {H(zl[0], rl[0]):${hf(Hs[2])}}")   # = ${Hs.map(hv).join(' ')}：${L} 步后的 H（欧拉 / 改进欧拉 / 蛙跳），真实值是 0.5`],
+[3,`# 第 4 步：狭长的二维高斯（长轴标准差 1、窄方向 smin，转了 45°）：HMC 一次能走很远，随机游走只能小步挪
+c = np.sqrt(0.5)
+R = np.array([[c, c], [-c, c]])   # 转到主轴坐标
+prec = np.array([1.0, 1 / smin ** 2])
+E2 = lambda z: 0.5 * prec @ (R @ z) ** 2
+grad2 = lambda z: R.T @ (prec * (R @ z))
+start = R.T @ np.array([-1.5, 0.0])
+z, acc, hz = start.copy(), 0, [start]
+for _ in range(200):
+    r0 = rng.standard_normal(2)
+    z1, r1 = leapfrog(z, r0, eps, L, grad2)
+    dH = E2(z1) + r1 @ r1 / 2 - E2(z) - r0 @ r0 / 2
+    if np.isfinite(dH) and rng.random() < min(1.0, np.exp(-dH)):
+        z, acc = z1, acc + 1
+    hz.append(z)
+m, macc, mz = start.copy(), 0, [start]
+for _ in range(200 * L):   # Metropolis：步长 smin，和 HMC 算同样多次梯度 / 密度
+    q = m + smin * rng.standard_normal(2)
+    if rng.random() < np.exp(E2(m) - E2(q)):
+        m, macc = q, macc + 1
+    mz.append(m)
+long_axis = lambda zs, k: np.mean(np.abs(np.diff((np.array(zs)[::k] @ R.T)[:, 0])))   # 每次迭代沿长轴移动的距离
+print(f"{acc / 200:.2f} {macc / (200 * L):.2f} {long_axis(hz, 1):.2f} {long_axis(mz, L):.2f}")   # 接近 页面上的 ${b.slice(0,4).map(x=>F(x,2)).join(' ')}：接受率（HMC / Metropolis）、每次迭代沿长轴的平均移动（HMC / Metropolis）
+print(f"{eps * L:.2f} {2 * np.pi:.2f}")   # = ${F(eps*L,2)} 6.28：轨迹长度 εL 和长轴方向的周期 2π`],
+[4,`# 第 5 步：估计配分函数之比 Z₁/Z₀ = E₀[e^(−E₁ + E₀)]：p₀、p₁ 离得远时直接估计很不稳，中间插几个分布连乘就稳得多（公式推演 5）
+s1 = 0.4   # E₀ = z²/2，E₁ = (z − μ)²/(2·0.4²)，真实 ln(Z₁/Z₀) = ln 0.4
+def chained(n, budget=1000):
+    per, ln = budget // n, 0.0
+    for i in range(1, n + 1):
+        a0, a1 = (i - 1) / n, i / n
+        lam = (1 - a0) + a0 / s1 ** 2   # 中间分布 E_α = (1 − α)E₀ + αE₁ 也是高斯，可以直接抽样
+        z = a0 * mu / s1 ** 2 / lam + rng.standard_normal(per) / np.sqrt(lam)
+        d = (z - mu) ** 2 / (2 * s1 ** 2) - z * z / 2
+        ln += np.log(np.mean(np.exp(-(a1 - a0) * d)))
+    return ln
+direct = [chained(1) for _ in range(40)]
+chain = [chained(n_mid) for _ in range(40)]
+print(f"{np.log(s1):.3f}")   # = ${F(Math.log(HMC_S1))}：真实值
+print(f"{np.mean(direct):.3f} {np.std(direct, ddof=1):.3f} {np.mean(chain):.3f} {np.std(chain, ddof=1):.3f}")   # 接近 页面上的 ${b.slice(4).map(x=>F(x)).join(' ')}：直接估计、链式估计各 40 次的平均和标准差`]]};
+CODE_NEAR.hmc=p=>{const a=simBounds(s=>hmcCodeSims(p,s),40),b=simBounds(s=>hmcCodeSims2(p,s),60);return[[a[0],a[1]],[a[2],a[3]],[b[0],b[1],b[2],b[3]],[b[4],b[5],b[6],b[7]]]};
