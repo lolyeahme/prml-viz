@@ -935,3 +935,230 @@ for xs in product(range(K), repeat=N):
     brute[xs[3]] += w
 print(brute / brute.sum())   # = ${A(c.marg[3])}：结果一样，但消息传递只要 2 × 7 × 9 = 126 次乘法`]]};
 CODE_NEAR.pgm=p=>{const b=simBounds(s=>{const d=pgmDenoise(p,s);return[100*d.errY,100*d.errX,d.eY,d.eX]},150);return[[b[0],b[1],b[2],b[3]]]};
+CODES.sumprod=p=>{const y=spData(state.seed).map(r4),J=p.J,n=Math.round(p.node)-1,cv=Math.round(p.cv),C=spChain(y,J,null),B=spBrute(y,J,null),nb=n<SP_N-1?n+1:n-1,Cc=cv?spChain(y,J,[n,cv]):C,
+ T8=spTree(),M=T8.M,sel=Math.min(4,Math.round(p.node))-1,inc=[[M.fax1],[M.fax2,M.fbx2,M.fcx2],[M.fbx3],[M.fcx4]][sel],t=spTable(p.q),mx=t.p[t.bi][t.bj],tops=[];for(let i=0;i<2;i++)for(let j=0;j<2;j++)if(t.p[i][j]>mx-1e-9)tops.push([i,j]);
+ const V=spViterbi(y,J),mm=C.marg.map(q=>q.indexOf(Math.max(...q))+1),lv=spLogP(y,J,V.path),lm=spLogP(y,J,mm),I=a=>'['+a.join(' ')+']';return[
+[-1,`import numpy as np
+from itertools import product
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+J = ${pyNum(J)}   # 相邻结点的耦合强度
+n = ${n+1}   # 查看的结点（从 1 数起）
+cv = ${cv}   # 把结点 n 固定为几（0 表示不固定，第 2 步）
+q = ${pyNum(p.q)}   # 表 8.1 中移到 (x = 1, y = 1) 的概率（第 4 步）
+
+# 8 个结点的链，每个结点有 3 种状态；页面上的观测 y（保留 4 位小数），真实状态是 1 1 2 2 2 3 3 1
+y = np.array(${L(y)})
+N, K = len(y), 3
+states = np.arange(1, K + 1)
+def node_factors(clamp=None):   # 每个结点自己的因子 exp(−(y − k)² / 0.72)；固定结点时其他状态乘以 0
+    P = np.exp(-(y[:, None] - states) ** 2 / (2 * 0.36))
+    if clamp:
+        P[clamp[0] - 1] *= states == clamp[1]
+    return P
+psi = np.where(np.eye(K) == 1, np.exp(J), 1.0)   # 相邻结点相同为 e^J，不同为 1
+
+def chain_marginals(P):   # 前向消息 α、后向消息 β，边缘概率 ∝ 结点因子 × α × β（公式推演 1、2）
+    a, b = [np.ones(K)], [np.ones(K)]
+    for i in range(1, N):
+        a.append(psi.T @ (P[i - 1] * a[-1]))
+    for i in range(N - 2, -1, -1):
+        b.insert(0, psi @ (P[i + 1] * b[0]))
+    m = P * np.array(a) * np.array(b)
+    return m / m.sum(axis=1, keepdims=True), m[0].sum()`],
+[0,`# 第 1 步：消息传递只要 (N − 1)K² 次运算，直接求和要 K^N 项，结果一样
+marg, Z = chain_marginals(node_factors())
+P = node_factors()
+Z_brute = sum(np.prod(P[np.arange(N), np.array(x)]) * np.prod(psi[x[:-1], x[1:]]) for x in map(list, product(range(K), repeat=N)))
+print(marg[n - 1], f"{Z:.2f} {Z_brute:.2f}")   # = ${A(C.marg[n])} ${F(C.Z,2)} ${F(B.Z,2)}：结点 n 的 p(x = 1, 2, 3)，配分函数 Z（消息 / 直接求和）`],
+[1,`# 第 2 步：把结点 n 固定为 cv，影响会顺着链传到邻居
+nb = n + 1 if n < N else n - 1   # 邻居结点
+print(marg[nb - 1], ${cv?`chain_marginals(node_factors((n, cv)))[0][nb - 1]`:`"不固定"`})   # = ${A(C.marg[nb])} ${cv?A(Cc.marg[nb]):'不固定'}：邻居结点的 p(x = 1, 2, 3)，固定前${cv?' / 固定后':'（把滑块调到 1–3 再看固定后）'}`],
+[2,`# 第 3 步：因子图上的和积算法：x₁ —f_a— x₂ —f_b— x₃，x₄ —f_c— x₂，变量的边缘 = 传给它的消息之积（公式推演 3、4）
+fa = np.array([[3, 1], [1, 2]])   # fa[x₁, x₂]
+fb = np.array([[1, 2], [3, 1]])   # fb[x₂, x₃]
+fc = np.array([[2, 1], [1, 4]])   # fc[x₂, x₄]
+one = np.ones(2, dtype=int)   # 叶子变量发出的消息
+fa_x2, fb_x2, fc_x2 = fa.T @ one, fb @ one, fc @ one   # 因子到变量：对其余变量求和
+fa_x1 = fa @ (fb_x2 * fc_x2)   # 变量到因子 = 其他因子传来的消息之积，再经过 f_a
+fb_x3 = fb.T @ (fa_x2 * fc_x2)
+fc_x4 = fc.T @ (fa_x2 * fb_x2)
+incoming = [[fa_x1], [fa_x2, fb_x2, fc_x2], [fb_x3], [fc_x4]][${sel}]   # 传给 x${sel+1} 的消息
+un = np.prod(incoming, axis=0)   # 未归一化的 p̃(x${sel+1})
+brute = np.zeros(2)   # 对照：直接对 16 种组合求和
+for x1, x2, x3, x4 in product([0, 1], repeat=4):
+    brute[[x1, x2, x3, x4][${sel}]] += fa[x1, x2] * fb[x2, x3] * fc[x2, x4]
+print(np.concatenate(incoming), un, un.sum(), f"{un[1] / un.sum():.4f} {brute[1] / brute.sum():.4f}")   # = ${inc.map(I).join(' ')} ${I(T8.un[sel])} ${T8.Z} ${F(T8.marg[sel][1],4)} ${F(spTreeBrute().marg[sel][1],4)}：传来的消息、相乘、Z、p(x${sel+1} = 1)（消息 / 直接求和）`],
+[3,`# 第 4 步：各自取最大的 x*、y* 拼起来，不一定是联合概率最大的那一格
+p = np.array([[0.3, 0.3], [0.4 - q, q]])   # p[x, y]
+xs, ys = int(p.sum(axis=1)[1] > p.sum(axis=1)[0]), int(p.sum(axis=0)[1] > p.sum(axis=0)[0])
+tops = [(int(i), int(j)) for i, j in zip(*np.nonzero(p > p.max() - 1e-9))]
+print((xs, ys), f"{p[xs, ys]:.2f}", tops, f"{p.max():.2f}")   # = (${t.xs}, ${t.ys}) ${F(t.p[t.xs][t.ys],2)} [${tops.map(c=>'('+c[0]+', '+c[1]+')').join(', ')}] ${F(mx,2)}：各自最大拼起来的格子和它的概率，联合最大的格子和概率`],
+[4,`# 第 5 步：最大和（Viterbi）：在对数域里把“求和”换成“取最大”，记下每步从哪来，最后回溯（公式推演 5）
+logP = np.log(node_factors())
+m, back = logP[0].copy(), []
+for i in range(1, N):
+    cand = m[:, None] + J * np.eye(K)   # cand[j, k]：上一个是 j、这一个是 k
+    back.append(cand.argmax(axis=0))
+    m = cand.max(axis=0) + logP[i]
+path = [int(m.argmax())]
+for bp in reversed(back):   # 回溯
+    path.insert(0, int(bp[path[0]]))
+best = np.array(path) + 1
+each = marg.argmax(axis=1) + 1   # 每个结点各自取边缘概率最大的状态
+log_p = lambda x: np.sum(logP[np.arange(N), x - 1]) + J * np.sum(x[1:] == x[:-1])
+print("".join(map(str, best)), "".join(map(str, each)), f"{log_p(best):.3f} {log_p(each):.3f} {np.exp(log_p(best) - log_p(each)):.2f}")   # = ${V.path.join('')} ${mm.join('')} ${F(lv)} ${F(lm)} ${F(Math.exp(lv-lm),2)}：最可能的配置、各自最大拼起来，两者的 ln p̃ 和概率之比`]]};
+// Code tab: the page's data with batch-1 readings first (rounded), the EM runs on those, and the data indices each starting point picks.
+const gmmCodeSet=p=>lcCached('gmmc'+[p.d,p.pi1,p.s2,p.n,state.seed].join(),()=>{const raw=gmmData(p,state.seed),ord=[...raw.keys()].sort((a,b)=>raw[a].z-raw[b].z||a-b),pos=[];ord.forEach((o,k)=>pos[o]=k);const data=ord.map(o=>({x:r4(raw[o].x),z:raw[o].z})),N=data.length,
+ pick=init=>{const r=rng(init*104729+17),i=Math.floor(r()*N);let j=Math.floor(r()*(N-1));if(j>=i)j++;return[pos[i],pos[j]]},sd=()=>{const m=data.reduce((s,q)=>s+q.x,0)/N;return[m,Math.sqrt(data.reduce((s,q)=>s+(q.x-m)**2,0)/N)]},
+ run=init=>{const [m0,s0]=sd();let m;if(init===0)m={pi:[.5,.5],mu:[m0,m0],s:[s0,s0]};else{const [i,j]=pick(init);m={pi:[.5,.5],mu:[data[i].x,data[j].x],s:[s0,s0]}}const models=[m],ll=[gmmLogLik(m,data)];for(let k=1;k<=GMM_MAX;k++){m=gmmStep(m,data);models.push(m);ll.push(gmmLogLik(m,data))}return{models,ll}},runs=new Map(),get=i=>{if(!runs.has(i))runs.set(i,run(i));return runs.get(i)};return{data,pick,get}});
+CODES.gmm=p=>{const {data,pick,get}=gmmCodeSet(p),N=data.length,n1=data.filter(q=>q.z===0).length,tr=gmmTrue(p),k=Math.round(p.iter),init=Math.round(p.init),R=get(init),mk=R.models[k],start=Math.max(1,init),inits=[0,1,2,3].map(i=>start+i),fin=inits.map(i=>get(i).ll[GMM_MAX]),sym=get(0).ll[GMM_MAX],
+ comp=(kk,x)=>tr.pi[kk]*pdf(x,tr.mu[kk],tr.s[kk]**2),g=gmmResp(tr,p.x0),Aq=-1/(2*tr.s[0]**2)+1/(2*tr.s[1]**2),Bq=tr.mu[0]/tr.s[0]**2-tr.mu[1]/tr.s[1]**2,Cq=-(tr.mu[0]**2)/(2*tr.s[0]**2)+tr.mu[1]**2/(2*tr.s[1]**2)+Math.log(tr.pi[0]/tr.s[0])-Math.log(tr.pi[1]/tr.s[1]),
+ cuts=Aq!==0?(()=>{const D=Bq*Bq-4*Aq*Cq;return D<0?[]:[(-Bq-Math.sqrt(D))/(2*Aq),(-Bq+Math.sqrt(D))/(2*Aq)].sort((a,b)=>a-b)})():Bq!==0?[-Cq/Bq]:[],
+ best=Math.max(...[1,2,3,4].map(i=>get(i).ll[GMM_MAX])),spLL=s=>gmmLogLik(gmmSpike(data,s),data),cross=(()=>{if(spLL(1)>=best)return 0;let lo=-60,hi=0;for(let i=0;i<60;i++){const m=(lo+hi)/2;if(spLL(10**m)>=best)lo=m;else hi=m}return(lo+hi)/2})(),slope=spLL(1e-19)-spLL(1e-20),xs=data.map(q=>q.x);return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+d, pi1, s2 = ${pyNum(p.d)}, ${pyNum(p.pi1)}, ${pyNum(p.s2)}   # 两批均值之差、第一批占比、第二批标准差（第一批均值 10、标准差 1）
+k = ${k}   # EM 迭代次数
+x0 = ${pyNum(p.x0)}   # 查询读数
+log_s = ${pyNum(p.logsig)}   # 塌缩分量标准差的常用对数（第 5 步）
+true_pi, true_mu, true_s = np.array([pi1, 1 - pi1]), np.array([10.0, 10.0 + d]), np.array([1.0, s2])
+
+# 页面上的 ${N} 个读数（保留 4 位小数），前 ${n1} 个来自第一批
+x1 = np.array(${L(xs.slice(0,n1))})
+x2 = np.array(${L(xs.slice(n1))})
+x = np.concatenate([x1, x2])
+N = len(x)
+
+def log_terms(m, x):   # ln(πₖ N(x | μₖ, σₖ²))，每行一个读数、每列一个分量
+    pi, mu, s = m
+    return np.log(pi) - np.log(s) - 0.5 * np.log(2 * np.pi) - 0.5 * ((np.asarray(x, dtype=float)[:, None] - mu) / s) ** 2
+def log_lik(m):   # ln p(X) = Σₙ ln Σₖ πₖ N(xₙ | μₖ, σₖ²)，先减去最大项再取指数，避免下溢
+    a = log_terms(m, x)
+    top = a.max(axis=1)
+    return np.sum(top + np.log(np.exp(a - top[:, None]).sum(axis=1)))
+def em_step(m):   # E 步算责任度，M 步按责任度加权重新估计（公式推演 1–4）
+    a = log_terms(m, x)
+    g = np.exp(a - a.max(axis=1, keepdims=True))
+    g /= g.sum(axis=1, keepdims=True)   # 责任度 γₙₖ
+    Nk = g.sum(axis=0)
+    mu = g.T @ x / Nk
+    s = np.sqrt((g * (x[:, None] - mu) ** 2).sum(axis=0) / Nk)
+    return Nk / N, mu, np.maximum(s, 1e-3)   # 标准差不小于 0.001
+def em(start, iters=50):   # start = 两个均值的初值；返回每次迭代的模型
+    models = [(np.array([0.5, 0.5]), np.array(start, dtype=float), np.full(2, x.std()))]
+    for _ in range(iters):
+        models.append(em_step(models[-1]))
+    return models
+# 初值编号 i（1–20）：从数据里随机挑两个读数作为两个均值的初值（下面是页面挑中的序号）；编号 0：两个均值都取总平均（对称初值）
+picks = {${[...new Set([init,...inits,1,2,3,4].filter(i=>i>0))].sort((a,b)=>a-b).map(i=>i+': '+JSON.stringify(pick(i)).replace(',',', ')).join(', ')}}
+start_of = lambda i: x[picks[i]] if i > 0 else [x.mean(), x.mean()]`],
+[0,`# 第 1 步：两批零件混在一起：p(x) = π₁N(x | μ₁, σ₁²) + π₂N(x | μ₂, σ₂²)
+print(true_pi, true_mu, true_s, len(x1), N)   # = ${A(tr.pi)} ${A(tr.mu)} ${A(tr.s)} ${n1} ${N}：混合系数、均值、标准差，来自第一批的个数和总数`],
+[1,`# 第 2 步：责任度 γ₁ = π₁N₁ / (π₁N₁ + π₂N₂)：这个读数来自第一批的概率（公式推演 1）
+t = np.exp(log_terms((true_pi, true_mu, true_s), [x0])[0])
+A = -1 / 2 + 1 / (2 * s2 ** 2)   # γ₁ = 0.5 ⇔ 两项相等：解一个二次方程
+B = 10 / 1 - (10 + d) / s2 ** 2
+C = -100 / 2 + (10 + d) ** 2 / (2 * s2 ** 2) + np.log(pi1 / 1) - np.log((1 - pi1) / s2)
+r = np.roots([A, B, C])
+print(f"{t[0]:.4f} {t[1]:.4f}", t / t.sum(), np.sort(r[np.isreal(r)].real))   # = ${A([comp(0,p.x0),comp(1,p.x0)],4)} ${A(g)} ${cuts.length?A(cuts):'()'}：x0 处的两项 πₖNₖ、责任度、γ₁ = 0.5 的分界点${cuts.length>1?'（两个根，离得远的那个在图外）':''}`],
+[2,`# 第 3 步：EM：用当前参数猜每个读数的归属（责任度），再按归属重新估计参数
+models = em(start_of(${init}))
+pi, mu, s = models[k]
+print(f"{log_lik(models[k]):.2f}", mu, s, pi)   # = ${F(R.ll[k],2)} ${A(mk.mu)} ${A(mk.s)} ${A(mk.pi)}：第 k 次迭代的对数似然、均值、标准差、混合系数`],
+[3,`# 第 4 步：每次 EM 迭代，对数似然只升不降；不同初值可能停在不同的地方，对称初值则一直对称（公式推演 5）
+lls = [log_lik(m) for m in em(start_of(${start}))]
+print(f"{lls[k]:.2f}", all(b >= a - 1e-9 for a, b in zip(lls, lls[1:])))   # = ${F(get(start).ll[k],2)} True：初值 ${start} 第 k 次迭代的对数似然，并检查每一步都没有下降
+final = [log_lik(em(start_of(i))[-1]) for i in [${inits.join(', ')}]]
+print(f"{min(final):.2f} {max(final):.2f} {log_lik(em(start_of(0))[-1]):.2f}")   # = ${F(Math.min(...fin),2)} ${F(Math.max(...fin),2)} ${F(sym,2)}：四个初值第 50 次的最小、最大值，对称初值第 50 次的值`],
+[4,`# 第 5 步：奇异性：让一个分量只盖住一个读数、标准差 s → 0，似然可以无限大
+spike = lambda s: (np.array([1 - 1 / N, 1 / N]), np.array([x.mean(), x.max()]), np.array([x.std(), s]))
+best = max(log_lik(em(start_of(i))[-1]) for i in [1, 2, 3, 4])   # EM 的结果（四个初值里最好的）
+lo, hi = -60.0, 0.0   # 二分查找：s 小到多少，似然超过 EM 的结果
+if log_lik(spike(1.0)) >= best:
+    lo = hi = 0.0
+for _ in range(60):
+    mid = (lo + hi) / 2
+    lo, hi = (mid, hi) if log_lik(spike(10 ** mid)) >= best else (lo, mid)
+print(f"{log_lik(spike(10 ** log_s)):.2f} {best:.2f} {(lo + hi) / 2:.1f} {log_lik(spike(1e-19)) - log_lik(spike(1e-20)):.2f}")   # = ${F(spLL(10**p.logsig),2)} ${F(best,2)} ${F(cross,1)} ${F(slope,2)}：当前 s 的对数似然、EM 结果、超过它所需的 lg s、s 每缩小 10 倍增加的量（ln 10）`]]};
+CODES.vi=p=>{const b=viBound(p.x,p.m,p.s),rho=p.rho,a=viCached(['qp',p.x,p.m,p.s].join(),()=>viFitQP(p.x,p.m,p.s)),pq=viFitPQ(p.x),kk=Math.round(p.k),mf=viMeanField(rho,kk),xs=viGaussData(Math.round(p.N),state.seed).map(r4),st=viGaussStats(xs),E=viExact(st),vb=viVB(st,kk),q=vb.hist[kk];return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+m, s = ${pyNum(p.m)}, ${pyNum(p.s)}   # 近似分布 q(z) = N(m, s²) 的均值和标准差
+x = ${pyNum(p.x)}   # 读数
+rho = ${pyNum(rho)}   # 相关系数（第 2、4 步）
+k = ${kk}   # 更新次数（第 4、5 步）
+
+# 第 1–3 步的模型：z 的先验是两个峰 0.6 N(−1.5, 0.5²) + 0.4 N(1.5, 0.5²)，读数 x ~ N(z, 1)
+w0, mu0, v0 = np.array([0.6, 0.4]), np.array([-1.5, 1.5]), 0.25
+c = v0 + 1   # 每个峰下 x 的方差
+lw = np.log(w0) - 0.5 * np.log(2 * np.pi * c) - (x - mu0) ** 2 / (2 * c)
+ln_px = np.logaddexp(*lw)   # 证据 ln p(x)
+w = np.exp(lw - ln_px)   # 后验 p(z | x) 仍是两个峰：权重 w、均值 mz、方差 vz
+vz = 1 / (1 / v0 + 1)
+mz = vz * (mu0 / v0 + x)
+def ln_post(z):
+    return np.logaddexp(*(np.log(w) - 0.5 * np.log(2 * np.pi * vz) - (np.asarray(z)[..., None] - mz) ** 2 / (2 * vz)).T)
+e = np.linspace(-8, 8, 321)   # 对 q 求期望：z = m + s·ε，用辛普森公式在 ε ∈ [−8, 8] 上积分
+we = np.where((np.arange(321) == 0) | (np.arange(321) == 320), 1, np.where(np.arange(321) % 2, 4, 2)) * (16 / 320) / 3 * np.exp(-e ** 2 / 2) / np.sqrt(2 * np.pi)
+def kl_qp(m, s):   # KL(q‖p) = −H[q] − E_q[ln p(z | x)]
+    return -(0.5 * np.log(2 * np.pi * np.e) + np.log(s)) - we @ ln_post(m + s * e)`],
+[0,`# 第 1 步：ln p(x) = L(q) + KL(q‖p)：KL ≥ 0，所以 L(q) 是证据的下界，q 越接近后验，下界越紧（公式推演 1）
+print(f"{ln_px:.3f} {ln_px - kl_qp(m, s):.3f} {kl_qp(m, s):.3f}")   # = ${F(b.lnpx)} ${F(b.L)} ${F(b.kl)}：证据、下界 L(q)、差距 KL(q‖p)`],
+[1,`# 第 2 步：平均场：用两个独立的高斯 q₁(z₁)q₂(z₂) 去近似相关系数为 ρ 的二维高斯（方差都是 1）（公式推演 2、3）
+Lam = np.linalg.inv([[1, rho], [rho, 1]])   # 精度矩阵 Λ
+print(f"{rho:.2f} {1 / np.sqrt(Lam[0, 0]):.3f} {np.sqrt(np.linalg.eigvalsh([[1, rho], [rho, 1]])[0]):.3f}")   # = ${F(rho,2)} ${F(Math.sqrt(1-rho*rho))} ${F(Math.sqrt(1-rho))}：ρ、q 的标准差 1/√Λ₁₁ = √(1 − ρ²)、真实分布最窄方向的标准差（真实边缘标准差是 1）`],
+[2,`# 第 3 步：最小化 KL(q‖p) 只会锁定一个峰；最小化 KL(p‖q) 则是匹配均值和方差，盖住两个峰
+def grad(m, u):   # KL(q‖p) 对 m 和 u = ln s 的梯度
+    s = np.exp(u)
+    z = m + s * e
+    r = np.exp(np.log(w) - 0.5 * np.log(2 * np.pi * vz) - (z[:, None] - mz) ** 2 / (2 * vz) - ln_post(z)[:, None])   # 每个峰的后验占比
+    d = (r * (mz - z[:, None])).sum(axis=1) / vz   # d/dz ln p(z | x)
+    return -(we @ d), -1 - s * (we @ (d * e))
+mq, u, f, step = m, np.log(s), kl_qp(m, s), 0.2
+for _ in range(3000):   # 从当前 (m, s) 出发做梯度下降，步长太大就减半
+    gm, gu = grad(mq, u)
+    g2 = gm * gm + gu * gu
+    if g2 < 1e-14:
+        break
+    while True:
+        mm, uu = mq - step * gm, u - step * gu
+        ff = kl_qp(mm, np.exp(uu))
+        if ff <= f - 0.3 * step * g2 or step < 1e-9:
+            break
+        step /= 2
+    mq, u, f, step = mm, uu, ff, min(0.4, step * 1.5)
+mean = w @ mz   # KL(p‖q) 的最优解：q 的均值、方差等于后验的
+sd = np.sqrt(w @ (vz + mz ** 2) - mean ** 2)
+print(f"{mq:.2f} {np.exp(u):.2f} {mean:.2f} {sd:.2f} {f:.3f} {kl_qp(mean, sd):.3f}")   # = ${F(a.m,2)} ${F(a.s,2)} ${F(pq.m,2)} ${F(pq.s,2)} ${F(a.kl)} ${F(pq.kl)}：两种结果的 m、s，以及各自的 KL(q‖p)`],
+[3,`# 第 4 步：轮流更新：m₁ ← ρ m₂，m₂ ← ρ m₁，每次离真实均值 (0, 0) 近 ρ 倍（公式推演 4）
+v = 1 - rho ** 2
+kl_mf = lambda mm: 0.5 * ((mm[0] ** 2 - 2 * rho * mm[0] * mm[1] + mm[1] ** 2) / v - np.log(v))   # KL(q‖p)
+mm = np.array([-2.0, 2.0])   # 起点
+kl0 = kl_mf(mm)
+for i in range(k):
+    if i % 2 == 0:
+        mm[0] = rho * mm[1]
+    else:
+        mm[1] = rho * mm[0]
+print(mm, f"{kl0:.2f} {kl_mf(mm):.3f}")   # = ${A(mf.m)} ${F(mf.kls[0],2)} ${F(mf.kls[kk])}：第 k 次更新后的均值，KL(q‖p) 起点 → 现在`],
+[4,`# 第 5 步：未知均值 μ 和精度 τ：q(μ)q(τ) 两个因子轮流更新，和真实后验（正态–伽马）比较（公式推演 5）
+xd = np.array(${L(xs)})   # 页面上的 N = ${xs.length} 个读数（保留 4 位小数），来自 N(1, 0.5²)
+N, xb = len(xd), xd.mean()
+mu0_, l0, a0, b0 = 0.0, 0.1, 0.1, 0.1   # 先验参数
+lN, aN = l0 + N, a0 + (N + 1) / 2
+muN = (l0 * mu0_ + N * xb) / lN
+q_mu, q_lam, q_b = 0.4, 1 / 0.25 ** 2, aN / 12   # 初始猜测：E[μ] = 0.4、标准差 0.25、E[τ] = 12
+for i in range(k):
+    if i % 2 == 0:   # 更新 q(μ)：精度 = (λ₀ + N) E[τ]
+        q_mu, q_lam = muN, lN * aN / q_b
+    else:   # 更新 q(τ)：b_N = b₀ + ½ E[λ₀(μ − μ₀)² + Σ(xₙ − μ)²]
+        q_b = b0 + 0.5 * (l0 * ((q_mu - mu0_) ** 2 + 1 / q_lam) + np.sum((xd - q_mu) ** 2 + 1 / q_lam))
+a_ex = a0 + N / 2   # 真实后验
+b_ex = b0 + np.sum((xd - xb) ** 2) / 2 + l0 * N * (xb - mu0_) ** 2 / (2 * lN)
+print(f"{aN / q_b:.2f} {a_ex / b_ex:.2f} {1 / np.sqrt(q_lam):.3f} {np.sqrt(b_ex / (lN * (a_ex - 1))):.3f}")   # = ${F(q.a/q.b,2)} ${F(E.a/E.b,2)} ${F(1/Math.sqrt(q.lam))} ${F(Math.sqrt(E.b/(E.l*(E.a-1))))}：E[τ]（q / 真实）、μ 的标准差（q / 真实）`]]};
