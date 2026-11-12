@@ -313,8 +313,10 @@ function inspect() {
   assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'chart', 'arrow keys cycle through the three tabs');
   await desk.keyboard.press('ArrowLeft');
   assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'code');
+  // Since 2026-11-12 every topic has code, so the code view stays open when the topic changes.
+  assert.deepStrictEqual(await desk.evaluate(() => Object.keys(PRML.topics).filter(k => !PRML.CODES[k])), [], 'every topic has a program');
   await desk.evaluate(() => PRML.selectStep('bayes', 0));
-  assert(!(await desk.isVisible('#code-tab')) && await desk.isVisible('#plot-view'), 'a topic without code falls back to the chart');
+  assert(await desk.isVisible('#code-tab') && await desk.isVisible('#code-view'), 'the code view stays open on another topic');
   // Every topic's program: "= ..." comments are checked exactly against Python's output, "接近 ..." ones against CODE_NEAR bounds.
   // Gaussian also compares its exact numbers with the page readouts.
   const codeCases = await desk.evaluate(() => {
