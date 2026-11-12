@@ -313,47 +313,62 @@ function inspect() {
   assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'chart', 'arrow keys cycle through the three tabs');
   await desk.keyboard.press('ArrowLeft');
   assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'code');
+  // Since 2026-11-12 every topic has code, so the code view stays open when the topic changes.
+  assert.deepStrictEqual(await desk.evaluate(() => Object.keys(PRML.topics).filter(k => !PRML.CODES[k])), [], 'every topic has a program');
   await desk.evaluate(() => PRML.selectStep('bayes', 0));
-  assert(!(await desk.isVisible('#code-tab')) && await desk.isVisible('#plot-view'), 'a topic without code falls back to the chart');
-  // The program's "= ..." comments equal the page's numbers; with Python + NumPy available, the program is run and every print is checked.
+  assert(await desk.isVisible('#code-tab') && await desk.isVisible('#code-view'), 'the code view stays open on another topic');
+  // Every topic's program: "= ..." comments are checked exactly against Python's output, "接近 ..." ones against CODE_NEAR bounds.
+  // Gaussian also compares its exact numbers with the page readouts.
   const codeCases = await desk.evaluate(() => {
-    const P = PRML, out = [], specs = P.controlSpecs.gaussian; let x = 20261112;
-    const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
-    const grid = (sp, f) => +(sp[2] + Math.round(f * Math.round((sp[3] - sp[2]) / sp[4])) * sp[4]).toFixed(10);
-    const cfgs = [{}, ...P.presetBank.gaussian.map(q => q[1]), ...[0, 1].map(f => Object.fromEntries(specs.map(sp => [sp[0], grid(sp, f)])))];
-    for (let i = 0; i < 6; i++) cfgs.push(Object.fromEntries(specs.map(sp => [sp[0], grid(sp, rnd())])));
-    for (const c of cfgs) {
-      P.state.params.gaussian = { ...P.defaults.gaussian, ...c };
-      const read = st => { P.selectStep('gaussian', st); return [...document.querySelectorAll('#readouts .readout strong annotation')].map(e => e.textContent).join(' '); };
-      out.push({ p: { ...P.state.params.gaussian }, code: P.codeText('gaussian'), r2: read(2), r3: read(3) });
+    const P = PRML, out = [];
+    for (const m of Object.keys(P.CODES)) {
+      const specs = P.controlSpecs[m]; let x = 20261112 + m.length;
+      const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+      const grid = (sp, f) => +(sp[2] + Math.round(f * Math.round((sp[3] - sp[2]) / sp[4])) * sp[4]).toFixed(10);
+      const cfgs = [{}, ...(P.presetBank[m] || []).map(q => q[1]), ...[0, 1].map(f => Object.fromEntries(specs.map(sp => [sp[0], grid(sp, f)])))];
+      for (let i = 0; i < (m === 'gaussian' ? 6 : 3); i++) cfgs.push(Object.fromEntries(specs.map(sp => [sp[0], grid(sp, rnd())])));
+      for (const c of cfgs) {
+        P.state.params[m] = { ...P.defaults[m], ...c };
+        const read = st => { P.selectStep(m, st); return [...document.querySelectorAll('#readouts .readout strong annotation')].map(e => e.textContent).join(' '); };
+        const p = { ...P.state.params[m] };
+        out.push({ m, p, code: P.codeText(m, p), near: P.CODE_NEAR[m] ? P.CODE_NEAR[m](p) : [], r2: m === 'gaussian' ? read(2) : '', r3: m === 'gaussian' ? read(3) : '' });
+      }
+      P.state.params[m] = { ...P.defaults[m] };
     }
-    P.state.params.gaussian = { ...P.defaults.gaussian };
     return out;
   });
-  const nums = t => (String(t).match(/-?\d+\.\d+|-?\d+/g) || []).map(Number);
+  const nums = t => (String(t).match(/-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
   // The page rounds ties up (0.5625 -> 0.563) and NumPy to even (0.562), so code comments and page readouts may differ by one in the last digit.
   const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 0.0011);
   let python = null;
   try { require('node:child_process').execFileSync('python3', ['-I', '-c', 'import numpy'], { stdio: 'ignore' }); python = true; } catch { python = false; }
   for (const c of codeCases) {
-    const prints = c.code.split('\n').filter(l => /^print\(/.test(l)).map(l => l.slice(l.indexOf('#') + 1).trim());
-    const exact = prints.filter(t => t.startsWith('='));
-    const pairs = t => [...String(t).matchAll(/\((-?[\d.]+),\s*(-?[\d.]+)\)/g)].flatMap(m => [+m[1], +m[2]]);
-    assert(near([nums(exact[1].split('；')[0])[1]], [+c.r2.match(/=(-?\d+\.\d+)/)[1]]), `code covariance equals the page (${JSON.stringify(c.p)}): ${exact[1]} vs ${c.r2}`);
-    assert(near(pairs(exact[2] + ' ' + exact[3]), pairs(c.r3)) && pairs(c.r3).length === 4, `code eigen numbers equal the page (${JSON.stringify(c.p)}): ${exact[2]} ${exact[3]} vs ${c.r3}`);
+    const where = `${c.m} ${JSON.stringify(c.p)}`;
+    const prints = c.code.split('\n').filter(l => /^\s*print\(/.test(l)).map(l => { const i = l.indexOf('#'); assert(i > 0, `print without comment: ${l} (${where})`); return l.slice(i + 1).trim(); });
+    prints.forEach(t => assert(t.startsWith('=') || t.startsWith('接近'), `comment must start with "=" or "接近": ${t} (${where})`));
+    assert.strictEqual(prints.filter(t => t.startsWith('接近')).length, c.near.length, `one CODE_NEAR entry per "接近" print (${where})`);
+    if (c.m === 'gaussian') {
+      const exact = prints.filter(t => t.startsWith('='));
+      const pairs = t => [...String(t).matchAll(/\((-?[\d.]+),\s*(-?[\d.]+)\)/g)].flatMap(m => [+m[1], +m[2]]);
+      assert(near([nums(exact[1].split('；')[0])[1]], [+c.r2.match(/=(-?\d+\.\d+)/)[1]]), `code covariance equals the page (${where}): ${exact[1]} vs ${c.r2}`);
+      assert(near(pairs(exact[2] + ' ' + exact[3]), pairs(c.r3)) && pairs(c.r3).length === 4, `code eigen numbers equal the page (${where}): ${exact[2]} ${exact[3]} vs ${c.r3}`);
+    }
     if (!python) continue;
-    const run = require('node:child_process').execFileSync('python3', ['-I', '-c', 'import builtins\n_p = builtins.print\ndef print(*a, **k):\n    _p(*a, **k); _p("@@")\n' + c.code]).toString().split('@@\n').slice(0, -1);
-    assert.strictEqual(run.length, prints.length, 'every print ran');
-    const n = c.p.n, sd = [c.p.sx, c.p.sy];
+    let run;
+    try { run = require('node:child_process').execFileSync('python3', ['-I', '-c', 'import builtins\n_p = builtins.print\ndef print(*a, **k):\n    _p(*a, **k); _p("@@")\n' + c.code], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().split('@@\n').slice(0, -1); }
+    catch (e) { assert.fail(`python failed for ${where}: ${String(e.stderr).slice(-600)}`); }
+    assert.strictEqual(run.length, prints.length, `every print ran (${where})`);
+    let k = 0;
     prints.forEach((t, i) => {
       const got = nums(run[i]);
-      if (t.startsWith('=')) assert(JSON.stringify(got) === JSON.stringify(nums(t.slice(1).split(/[；：，]/)[0])), `python prints ${run[i].trim()} for "${t}"`);
-      else if (t.startsWith('接近 μ')) got.forEach((v, k) => assert(Math.abs(v - [c.p.mx, c.p.my][k]) <= 5 * sd[k] / Math.sqrt(n), `sample mean ${v} near μ (n=${n})`));
-      else if (t.startsWith('接近 0.95')) assert(Math.abs(got[0] - 0.95) <= 5 * Math.sqrt(0.95 * 0.05 / n) + 1 / n, `fraction ${got[0]} near 0.95 (n=${n})`);
-      else assert(t.startsWith('接近'), `unknown comment kind: ${t}`);
+      if (t.startsWith('=')) { const want = nums(t.slice(1).split(/[；：，]/)[0]); assert(JSON.stringify(got) === JSON.stringify(want), `${where}: python prints ${run[i].trim()} for "${t}"`); return; }
+      let b = c.near[k++];
+      if (typeof b[0] === 'string') { if (run[i].trim() === b[0]) return; b = b.slice(1); } // a word such as 发散 the output may be instead, for some random numbers
+      assert(got.length > 0, `${where}: "${t}" printed no number`);
+      got.forEach((v, j) => { const [lo, hi] = b[Math.min(j, b.length - 1)]; assert(v >= lo && v <= hi, `${where}: ${run[i].trim()} outside [${lo}, ${hi}] for "${t}"`); });
     });
   }
-  codeChecks = codeCases.length + (python ? ' (python ran)' : ' (python not available)');
+  codeChecks = `${new Set(codeCases.map(c => c.m)).size} topics, ${codeCases.length} settings` + (python ? ' (python ran)' : ' (python not available)');
   await desk.close();
   await browser.close();
 

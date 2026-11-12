@@ -8,6 +8,7 @@ const inputs = {
   '/*__APP_CSS__*/': 'src/app.css',
   '/*__KATEX_JS__*/': 'vendor/katex/renderer.js',
   '/*__APP_JS__*/': 'src/app.js',
+  '/*__CODES_JS__*/': 'src/codes.js', // marker inside src/app.js, so it must come after APP_JS
 };
 let html = read('src/index.template.html');
 for (const [marker, file] of Object.entries(inputs)) {
