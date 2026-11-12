@@ -1576,3 +1576,133 @@ print(f"{R[k - 1, 2]:.3f} {K_inf:.3f} {rms(R[:, 3] - z):.2f} {rms(x - z):.2f} {n
 [4,`# 第 5 步：滤波器假设的 Γ 设错时，增益不对，实际误差会比它自己报告的 √V∞ 大（公式推演 5）
 E = ((1 - K_inf) ** 2 * Gamma + K_inf ** 2 * Sigma) / (1 - (1 - K_inf) ** 2)   # 固定增益 K∞ 在真实系统上的长期误差方差
 print(f"{10 ** ${pyNum(p.logqf)}:.2f} {K_inf:.3f} {np.sqrt(E):.2f} {np.sqrt(V_inf):.2f} {rms(R[:, 3] - z):.2f} {rms(x - z):.2f}")   # = ${F(10**p.logqf,2)} ${F(st.K)} ${F(Math.sqrt(kfErrVar(st.K,g,s)),2)} ${F(Math.sqrt(st.V),2)} ${F(filt,2)} ${F(raw,2)}：假设的 Γ 是真实值的几倍、K∞，理论误差 / 自报标准差，这条序列的均方根误差（滤波 / 直接用读数）`]]};
+// Code tab: the page's 20 regression points and 120 training points (rounded); bootstrap draws and test sets are new random numbers in the program.
+const ensCodeData=p=>lcCached('ensc'+[state.seed,p.flip].join(),()=>{const reg=ensRegData(state.seed).map(q=>({x:r4(q.x),y:r4(q.y)})),tr=ensTrain(state.seed,p.flip).map(q=>({x:r4(q.x),y:r4(q.y),t:q.t}));return{reg,tr}});
+// Ridge fit by the normal equations (same model as fit; only used for the bounds, where a 1e-12 difference does not matter).
+const ensCodeFit=set=>{const m=ENS_D+1,A=Array.from({length:m},(_,i)=>Array.from({length:m},(_,j)=>i===j&&i>0?ENS_LAM:0)),b=Array(m).fill(0);for(const q of set){const z=2*q.x-1,ph=[1];for(let j=1;j<m;j++)ph.push(ph[j-1]*z);for(let i=0;i<m;i++){b[i]+=ph[i]*q.y;for(let j=0;j<m;j++)A[i][j]+=ph[i]*ph[j]}}return lcSolve(A,b)};
+const ensCodeBag=(reg,M,boot,s)=>{const r=rng(s),N=reg.length,h=ENS_GRID.map(x=>Math.sin(2*PI*x)),err=ys=>ys.reduce((a,v,i)=>a+(v-h[i])**2,0)/ys.length,avg=new Array(ENS_GRID.length).fill(0);let sumE=0;
+ for(let m=0;m<M;m++){let set;if(boot){set=[];for(let i=0;i<N;i++)set.push(reg[Math.min(N-1,Math.floor(r()*N))])}else set=m===0?reg:ensRegSet(rng(s+31*m));const Y=ENS_GRID.map(x=>predict(ensCodeFit(set),x));Y.forEach((v,i)=>avg[i]+=v);sumE+=err(Y)}return[sumE/M,err(avg.map(v=>v/M))]};
+const ensCodeAda=(tr,M)=>{const N=tr.length;let w=new Array(N).fill(1/N);const rounds=[];for(let m=0;m<M;m++){const st=ensStump(tr,w),tot=w.reduce((s,v)=>s+v,0),eps=clamp(st.err/tot,1e-12,1-1e-12),alpha=Math.log((1-eps)/eps);rounds.push({...st,eps,alpha,w:w.slice()});w=w.map((v,i)=>ensStumpPred(st,tr[i])!==tr[i].t?v*Math.exp(alpha):v);const s=w.reduce((a,b)=>a+b,0);w=w.map(v=>v/s)}return rounds};
+const ensCodeAll=p=>lcCached('ensa'+[state.seed,p.flip,Math.round(p.m),Math.round(p.depth)].join(),()=>{const {reg,tr}=ensCodeData(p),m=Math.round(p.m),R=ensCodeAda(tr,m),f=q=>R.reduce((s,r)=>s+r.alpha*ensStumpPred(r,q),0),T=ensTree(tr,Math.round(p.depth));return{reg,tr,R,f,T}});
+const ensCodeSims=(p,s)=>{const {reg,f,T}=ensCodeAll(p),te=ensClsData(s,2000,9311,p.flip);return[...ensCodeBag(reg,Math.round(p.M),p.boot,s),100*te.filter(q=>q.t*f(q)<=0).length/2000,100*te.filter(q=>ensTreePred(T,q)===q.t).length/2000]};
+CODES.ens=p=>{const M=Math.round(p.M),m=Math.round(p.m),d=Math.round(p.depth),{reg,tr,R,f,T}=ensCodeAll(p),N=tr.length,h=ENS_GRID.map(x=>Math.sin(2*PI*x)),single=ENS_GRID.reduce((a,x,i)=>a+(predict(fit(reg,ENS_D,ENS_LAM),x)-h[i])**2,0)/ENS_GRID.length,pg=ensCodeSims(p,state.seed),
+ Rm=R[m-1],trErr=tr.filter(q=>q.t*f(q)<=0).length/N,expL=tr.reduce((s,q)=>s+Math.exp(-q.t*f(q)/2),0)/N,g0=ensGini(tr),leaves=ensLeaves(T).length,tracc=tr.filter(q=>ensTreePred(T,q)===q.t).length/N,nm=q=>q==='x'?'x₁':'x₂';return[
+[-1,`import numpy as np
+from math import exp, log, sqrt
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+M = ${M}   # 委员会人数
+m = ${m}   # 提升的轮数
+depth = ${d}   # 树的最大深度
+boot = ${p.boot}   # 1：自助采样；0：每个成员用独立的新数据
+flip = ${pyNum(p.flip)}   # 标签被翻转的比例`],
+[0,`# 第 1 步：委员会：M 个 7 阶多项式各自拟合一份训练集，预测取平均；误差都和真实曲线 sin(2πx) 比
+x0 = np.array(${L(reg.map(q=>q.x))})   # 页面上的 20 个点（保留 4 位小数），噪声标准差 0.3
+y0 = np.array(${L(reg.map(q=>q.y))})
+grid = np.arange(201) / 200
+h = np.sin(2 * np.pi * grid)
+def fit_poly(x, y, lam=3e-3):   # 基函数 (2x − 1)ʲ，j = 0…7，对 w₁…w₇ 加很小的惩罚
+    Phi = np.vander(2 * x - 1, 8, increasing=True)
+    A = np.vstack([Phi, np.sqrt(lam) * np.eye(8)[1:]])
+    w = np.linalg.lstsq(A, np.r_[y, np.zeros(7)], rcond=None)[0]
+    return np.vander(2 * grid - 1, 8, increasing=True) @ w   # 在网格上的预测
+def new_set():   # 同样方式新抽一份 20 个点
+    x = (np.arange(20) + 0.1 + 0.8 * rng.random(20)) / 20
+    return x, np.sin(2 * np.pi * x) + 0.3 * rng.standard_normal(20)
+preds = []
+for k in range(M):
+    if boot:
+        i = rng.integers(0, 20, 20)   # 自助采样：有放回地抽 20 个
+        preds.append(fit_poly(x0[i], y0[i]))
+    else:
+        preds.append(fit_poly(x0, y0) if k == 0 else fit_poly(*new_set()))
+preds = np.array(preds)
+E_av = np.mean((preds - h) ** 2)   # 单个模型的平均误差
+E_com = np.mean((preds.mean(axis=0) - h) ** 2)   # 委员会的误差
+print(f"{np.mean((fit_poly(x0, y0) - h) ** 2):.3f}")   # = ${F(single)}：用全部 20 个点只拟合一次的误差
+print(f"{E_av:.3f} {E_com:.3f}")   # 接近 页面上的 ${F(pg[0])} ${F(pg[1])}：E_AV、E_COM（E_COM 不会超过 E_AV）；抽样是随机的，数值会有出入`],
+[1,`# 第 2 步：成员的误差互不相关时，E_COM = E_AV / M；自助采样的成员高度相关，降不了那么多（公式推演 1、2）
+print(f"{E_com:.4f} {E_av / M:.4f} {E_com / (E_av / M):.1f}")   # 接近 页面上的 ${F(pg[1],4)} ${F(pg[0]/M,4)} ${F(pg[1]/(pg[0]/M),1)}：E_COM、理论值 E_AV/M、两者之比`],
+[2,`# 第 3 步：AdaBoost：每轮找加权错误率最低的“决策桩”，分错的点权重乘以 e^α，下一轮更受重视（公式推演 3）
+pts = np.array(${'['+tr.map(q=>'['+pyNum(q.x)+', '+pyNum(q.y)+']').join(', ')+']'})   # 页面上的 120 个训练点：圆内为 +1，部分标签被翻转
+t = np.array(${'['+tr.map(q=>q.t).join(', ')+']'})
+N = len(t)
+def stump_pred(st, X):   # 决策桩：只看一个坐标，超过阈值判 s，否则判 −s
+    f, thr, s = st
+    return np.where(X[:, f] > thr, s, -s)
+def best_stump(w):   # 逐个试所有坐标和阈值（相邻两点的中间），挑加权错误最小的
+    best, tot = None, sum(w)
+    for f in (0, 1):
+        idx = sorted(range(N), key=lambda i: (pts[i, f], i))
+        above_pos = 0.0
+        for i in idx:
+            if t[i] > 0:
+                above_pos += w[i]
+        above_neg, low_pos, low_neg = tot - above_pos, 0.0, 0.0
+        for kk in range(-1, N):
+            if kk >= 0:
+                i = idx[kk]
+                if t[i] > 0:
+                    low_pos += w[i]
+                else:
+                    low_neg += w[i]
+            if 0 <= kk < N - 1 and pts[idx[kk], f] == pts[idx[kk + 1], f]:
+                continue
+            thr = pts[idx[0], f] - 0.01 if kk < 0 else pts[idx[kk], f] + 0.01 if kk == N - 1 else (pts[idx[kk], f] + pts[idx[kk + 1], f]) / 2
+            e1 = low_pos + (above_neg - low_neg)   # 超过阈值判 +1 时的加权错误
+            for s, e in ((1, e1), (-1, tot - e1)):
+                if best is None or e < best[0]:
+                    best = (e, (f, thr, s))
+    return best
+w, rounds = [1 / N] * N, []
+for _ in range(m):
+    err, st = best_stump(w)
+    eps = min(max(err / sum(w), 1e-12), 1 - 1e-12)
+    alpha = log((1 - eps) / eps)
+    rounds.append((st, eps, alpha, max(w)))
+    wrong = stump_pred(st, pts) != t
+    w = [v * exp(alpha) if bad else v for v, bad in zip(w, wrong)]
+    total = sum(w)
+    w = [v / total for v in w]
+score = lambda X: sum(a * stump_pred(st, X) for st, _, a, _ in rounds)   # 合起来的打分 Σ αₘ yₘ(x)
+st, eps, alpha, wmax = rounds[-1]
+print(f"{eps:.3f} {alpha:.3f} {100 * np.mean(t * score(pts) <= 0):.1f}% {wmax * N:.2f}")   # = ${F(Rm.eps)} ${F(Rm.alpha)} ${F(100*trErr,1)}% ${F(Math.max(...Rm.w)*N,2)}：第 m 个桩的 εₘ、αₘ，前 m 个桩合起来的训练错误率，这一轮最大权重是平均权重的几倍
+Xt = rng.uniform(-2, 2, (2000, 2))   # 新抽 2000 个测试点
+tt = np.where(np.sum(Xt ** 2, axis=1) < 1.6, 1, -1) * np.where(rng.random(2000) < flip, -1, 1)
+print(f"{100 * np.mean(tt * score(Xt) <= 0):.1f}%")   # 接近 页面上的 ${F(pg[2],1)}%：测试错误率；测试点是新抽的，数值会有出入`],
+[3,`# 第 4 步：AdaBoost 一步步最小化指数误差 E = 平均 exp(−t·f/2)，每一轮 E 乘以 2√(ε(1 − ε)) < 1（公式推演 4、5）
+print(f"{np.mean(np.exp(-t * score(pts) / 2)):.3f} {2 * sqrt(eps * (1 - eps)):.3f}")   # = ${F(expL)} ${F(2*Math.sqrt(Rm.eps*(1-Rm.eps)))}：平均指数误差、这一轮乘上的因子`],
+[4,`# 第 5 步：决策树：每次挑一个坐标和阈值把区域一分为二，让基尼指数下降最多，直到最大深度
+gini = lambda tt: 0.0 if len(tt) == 0 else 2 * np.mean(tt > 0) * (1 - np.mean(tt > 0))
+def grow(idx, depth):
+    tt = t[idx]
+    label = 1 if 2 * np.sum(tt > 0) >= len(tt) else -1
+    if depth == 0 or len(set(tt)) == 1 or len(idx) < 2:
+        return ("leaf", label)
+    best, g0 = None, gini(tt)
+    for f in (0, 1):
+        s = sorted(idx, key=lambda i: pts[i, f])
+        for kk in range(len(s) - 1):
+            if pts[s[kk], f] == pts[s[kk + 1], f]:
+                continue
+            g = ((kk + 1) * gini(t[s[:kk + 1]]) + (len(s) - kk - 1) * gini(t[s[kk + 1:]])) / len(s)
+            if best is None or g < best[0] - 1e-12:
+                best = (g, f, (pts[s[kk], f] + pts[s[kk + 1], f]) / 2)
+    if best is None or best[0] >= g0 - 1e-12:
+        return ("leaf", label)
+    g, f, thr = best
+    return ("split", f, thr, g0 - g, grow([i for i in idx if pts[i, f] <= thr], depth - 1), grow([i for i in idx if pts[i, f] > thr], depth - 1))
+tree = grow(list(range(N)), depth)
+def tree_pred(node, q):
+    while node[0] == "split":
+        node = node[4] if q[node[1]] <= node[2] else node[5]
+    return node[1]
+leaves = lambda node: 1 if node[0] == "leaf" else leaves(node[4]) + leaves(node[5])
+acc = lambda X, tt: 100 * np.mean([tree_pred(tree, q) == v for q, v in zip(X, tt)])
+print(leaves(tree), f"{acc(pts, t):.1f}% {gini(t):.3f}", ${T.leaf?`"不切"`:`f"{gini(t) - tree[3]:.3f}", ["x₁", "x₂"][tree[1]], f"{tree[2]:.2f}"`})   # = ${leaves} ${F(100*tracc,1)}% ${F(g0)} ${T.leaf?'不切':F(g0-T.gain)+' '+nm(T.f)+' '+F(T.thr,2)}：叶子数、训练正确率、切之前的基尼指数${T.leaf?'（一刀都不切）':'，第一刀之后的基尼指数和第一刀的位置'}
+print(f"{acc(Xt, tt):.1f}%")   # 接近 页面上的 ${F(pg[3],1)}%：测试正确率`]]};
+// Test-set bounds: a fresh set of 2000 points gives a binomial count; the page's own test set estimates the rate, so the spread is about sqrt(2) times one binomial sd.
+CODE_NEAR.ens=p=>{const M=Math.round(p.M),{reg}=ensCodeAll(p),b=simBounds(s=>{const v=ensCodeBag(reg,M,p.boot,s);return[v[0],v[1],v[1]/(v[0]/M)]},60),pg=ensCodeSims(p,state.seed),bin=v=>{const q=Math.min(Math.max(v/100,1/2000),1-1/2000),d=600*Math.SQRT2*Math.sqrt(q*(1-q)/2000)+.06;return[v-d,v+d]};
+ return[[b[0],b[1]],[b[1],[b[0][0]/M,b[0][1]/M],b[2]],[bin(pg[2])],[bin(pg[3])]]};
