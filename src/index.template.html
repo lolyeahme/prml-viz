@@ -14,8 +14,8 @@
  <main class="layout">
   <section class="panel experiment" aria-label="交互实验">
    <div class="experiment-head"><h2 id="experiment-title"></h2><button id="reset">重置实验</button></div>
-   <div class="view-bar" role="tablist" aria-label="实验视图"><button id="chart-tab" role="tab" aria-controls="plot-view" aria-selected="true">交互图形</button><button id="math-tab" role="tab" aria-controls="math-view" aria-selected="false" tabindex="-1">公式推演</button></div>
-   <div class="display-area"><div id="plot-view" role="tabpanel" aria-labelledby="chart-tab"><div id="plot-area"><svg id="chart" role="img"></svg></div><div id="legend"></div></div><div id="math-view" role="tabpanel" aria-labelledby="math-tab" hidden></div></div>
+   <div class="view-bar" role="tablist" aria-label="实验视图"><button id="chart-tab" role="tab" aria-controls="plot-view" aria-selected="true">交互图形</button><button id="math-tab" role="tab" aria-controls="math-view" aria-selected="false" tabindex="-1">公式推演</button><button id="code-tab" role="tab" aria-controls="code-view" aria-selected="false" tabindex="-1" hidden>代码</button></div>
+   <div class="display-area"><div id="plot-view" role="tabpanel" aria-labelledby="chart-tab"><div id="plot-area"><svg id="chart" role="img"></svg></div><div id="legend"></div></div><div id="math-view" role="tabpanel" aria-labelledby="math-tab" hidden></div><div id="code-view" role="tabpanel" aria-labelledby="code-tab" hidden></div></div>
    <div class="readouts" id="readouts"></div>
    <div class="controls"><div id="basic-controls" class="slider-grid"></div><details id="advanced"><summary>更多参数</summary><div id="advanced-controls" class="slider-grid"></div></details><div class="experiment-actions"><div id="presets"></div><div class="action-right"><button id="observe" hidden>＋ 加入一次观测</button><button id="compare" hidden>模型比较</button><button id="resample">换一组样本</button></div></div></div>
   </section>

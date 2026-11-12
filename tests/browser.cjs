@@ -55,7 +55,7 @@ function inspect() {
   const launch = process.env.PRML_CHROMIUM ? { executablePath: process.env.PRML_CHROMIUM } : {};
   const browser = await chromium.launch(launch);
   const failures = [];
-  let pages = 0, stepChecks = 0, derivationChecks = 0, aidChecks = 0, networkRequests = 0;
+  let pages = 0, stepChecks = 0, derivationChecks = 0, aidChecks = 0, networkRequests = 0, codeChecks = '';
   for (const [width, height] of viewports) for (const scheme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme });
     pages++;
@@ -299,10 +299,65 @@ function inspect() {
   const desk = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await desk.goto(url);
   assert.strictEqual(await desk.evaluate(() => { PRML.selectStep('vi', 3); document.querySelector('.learning-scroll').scrollTop = 600; dispatchEvent(new Event('scroll')); return new Promise(r => requestAnimationFrame(() => r(document.getElementById('mini-chart').hidden))); }), true, 'no small chart on wide screens');
+  // ---- Code tab (2026-11-12, sample topic: gaussian). The tab exists only for topics with code; the current step's section is highlighted.
+  await desk.evaluate(() => PRML.selectStep('gaussian', 2));
+  assert(await desk.isVisible('#code-tab'), 'code tab on a topic with code');
+  await desk.click('#code-tab');
+  assert(await desk.isVisible('#code-view') && !(await desk.isVisible('#plot-view')), 'code tab shows the code');
+  assert.strictEqual(await desk.$eval('.code-sec.now', e => e.textContent.slice(0, 7)), '# 第 3 步', 'the section of the current step is highlighted');
+  await desk.click('#next');
+  assert.strictEqual(await desk.$eval('.code-sec.now', e => e.textContent.slice(0, 7)), '# 第 4 步', 'the highlight follows the step');
+  await desk.evaluate(() => { const i = document.querySelector('#basic-controls input'); i.value = i.min; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert((await desk.textContent('#code-view')).includes(await desk.evaluate(() => PRML.pyNum(PRML.state.params.gaussian.sx))), 'code follows the sliders');
+  await desk.focus('#code-tab'); await desk.keyboard.press('ArrowRight');
+  assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'chart', 'arrow keys cycle through the three tabs');
+  await desk.keyboard.press('ArrowLeft');
+  assert.strictEqual(await desk.evaluate(() => PRML.state.view), 'code');
+  await desk.evaluate(() => PRML.selectStep('bayes', 0));
+  assert(!(await desk.isVisible('#code-tab')) && await desk.isVisible('#plot-view'), 'a topic without code falls back to the chart');
+  // The program's "= ..." comments equal the page's numbers; with Python + NumPy available, the program is run and every print is checked.
+  const codeCases = await desk.evaluate(() => {
+    const P = PRML, out = [], specs = P.controlSpecs.gaussian; let x = 20261112;
+    const rnd = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+    const grid = (sp, f) => +(sp[2] + Math.round(f * Math.round((sp[3] - sp[2]) / sp[4])) * sp[4]).toFixed(10);
+    const cfgs = [{}, ...P.presetBank.gaussian.map(q => q[1]), ...[0, 1].map(f => Object.fromEntries(specs.map(sp => [sp[0], grid(sp, f)])))];
+    for (let i = 0; i < 6; i++) cfgs.push(Object.fromEntries(specs.map(sp => [sp[0], grid(sp, rnd())])));
+    for (const c of cfgs) {
+      P.state.params.gaussian = { ...P.defaults.gaussian, ...c };
+      const read = st => { P.selectStep('gaussian', st); return [...document.querySelectorAll('#readouts .readout strong annotation')].map(e => e.textContent).join(' '); };
+      out.push({ p: { ...P.state.params.gaussian }, code: P.codeText('gaussian'), r2: read(2), r3: read(3) });
+    }
+    P.state.params.gaussian = { ...P.defaults.gaussian };
+    return out;
+  });
+  const nums = t => (String(t).match(/-?\d+\.\d+|-?\d+/g) || []).map(Number);
+  // The page rounds ties up (0.5625 -> 0.563) and NumPy to even (0.562), so code comments and page readouts may differ by one in the last digit.
+  const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 0.0011);
+  let python = null;
+  try { require('node:child_process').execFileSync('python3', ['-I', '-c', 'import numpy'], { stdio: 'ignore' }); python = true; } catch { python = false; }
+  for (const c of codeCases) {
+    const prints = c.code.split('\n').filter(l => /^print\(/.test(l)).map(l => l.slice(l.indexOf('#') + 1).trim());
+    const exact = prints.filter(t => t.startsWith('='));
+    const pairs = t => [...String(t).matchAll(/\((-?[\d.]+),\s*(-?[\d.]+)\)/g)].flatMap(m => [+m[1], +m[2]]);
+    assert(near([nums(exact[1].split('；')[0])[1]], [+c.r2.match(/=(-?\d+\.\d+)/)[1]]), `code covariance equals the page (${JSON.stringify(c.p)}): ${exact[1]} vs ${c.r2}`);
+    assert(near(pairs(exact[2] + ' ' + exact[3]), pairs(c.r3)) && pairs(c.r3).length === 4, `code eigen numbers equal the page (${JSON.stringify(c.p)}): ${exact[2]} ${exact[3]} vs ${c.r3}`);
+    if (!python) continue;
+    const run = require('node:child_process').execFileSync('python3', ['-I', '-c', 'import builtins\n_p = builtins.print\ndef print(*a, **k):\n    _p(*a, **k); _p("@@")\n' + c.code]).toString().split('@@\n').slice(0, -1);
+    assert.strictEqual(run.length, prints.length, 'every print ran');
+    const n = c.p.n, sd = [c.p.sx, c.p.sy];
+    prints.forEach((t, i) => {
+      const got = nums(run[i]);
+      if (t.startsWith('=')) assert(JSON.stringify(got) === JSON.stringify(nums(t.slice(1).split(/[；：，]/)[0])), `python prints ${run[i].trim()} for "${t}"`);
+      else if (t.startsWith('接近 μ')) got.forEach((v, k) => assert(Math.abs(v - [c.p.mx, c.p.my][k]) <= 5 * sd[k] / Math.sqrt(n), `sample mean ${v} near μ (n=${n})`));
+      else if (t.startsWith('接近 0.95')) assert(Math.abs(got[0] - 0.95) <= 5 * Math.sqrt(0.95 * 0.05 / n) + 1 / n, `fraction ${got[0]} near 0.95 (n=${n})`);
+      else assert(t.startsWith('接近'), `unknown comment kind: ${t}`);
+    });
+  }
+  codeChecks = codeCases.length + (python ? ' (python ran)' : ' (python not available)');
   await desk.close();
   await browser.close();
 
   if (networkRequests) failures.push(`${networkRequests} network requests attempted`);
   if (failures.length) { console.error(failures.join('\n')); console.error(`FAIL: ${failures.length} problems`); process.exit(1); }
-  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, derivationChecks, aidChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
+  console.log(JSON.stringify({ status: 'PASS', browser: 'chromium', pages, stepChecks, derivationChecks, aidChecks, codeChecks, networkRequests, viewports: viewports.map(v => v.join('x')), schemes: ['light', 'dark'] }));
 })().catch(e => { console.error(e); process.exit(1); });
