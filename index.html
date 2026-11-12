@@ -6172,6 +6172,101 @@ print(f"{acc(Xt, tt):.1f}%")   # 接近 页面上的 ${F(pg[3],1)}%：测试正�
 // Test-set bounds: a fresh set of 2000 points gives a binomial count; the page's own test set estimates the rate, so the spread is about sqrt(2) times one binomial sd.
 CODE_NEAR.ens=p=>{const M=Math.round(p.M),{reg}=ensCodeAll(p),b=simBounds(s=>{const v=ensCodeBag(reg,M,p.boot,s);return[v[0],v[1],v[1]/(v[0]/M)]},60),pg=ensCodeSims(p,state.seed),bin=v=>{const q=Math.min(Math.max(v/100,1/2000),1-1/2000),d=600*Math.SQRT2*Math.sqrt(q*(1-q)/2000)+.06;return[v-d,v+d]};
  return[[b[0],b[1]],[b[1],[b[0][0]/M,b[0][1]/M],b[2]],[bin(pg[2])],[bin(pg[3])]]};
+const ltCodeSim=(p,s)=>{const l=Math.round(p.l),N=Math.max(1,Math.round(10**p.logN)),e=ltHoeff(l,p.delta),R=ltRuns(s,200,l),G=ltGuessers(s,N,l),mn=Math.min(...G),S=ltSrm(s,l,p.delta),bk=S.reduce((a,b)=>b.bound<a.bound?b:a),tk=S.reduce((a,b)=>b.test<a.test?b:a);
+ return[R.filter(a=>Math.abs(a[l-1]-LT_P)>=e).length,mn,.5-mn,bk.k,bk.bound,tk.k,tk.test,S[16].train,S[16].test]};
+CODES.lt=p=>{const l=Math.round(p.l),N=Math.max(1,Math.round(10**p.logN)),dl=p.delta,n=Math.round(p.npts),D=ltDichotomies(n,p.layout),h=Math.round(p.h),pg=ltCodeSim(p,state.seed),cov=ltCover(40,h),f=(i,d=3)=>F(pg[i],d);return[
+[-1,`import numpy as np
+from math import comb, log, sqrt, ceil
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+l = ${l}   # 样本数
+n_pts = ${n}   # 点的个数（第 3 步）
+h = ${h}   # VC 维（第 4 步）
+N = ${N}   # 候选模型个数（第 2 步，10 ** ${pyNum(p.logN)} 取整）
+delta = ${pyNum(dl)}   # 允许出错的概率
+layout = ${p.layout}   # 点的摆法：0 一般位置，1 特殊位置
+
+eps_hoeff = lambda l, delta, N=1: sqrt(log(2 * N / delta) / (2 * l))   # 霍夫丁不等式给出的带宽（公式推演 1、2）`],
+[0,`# 第 1 步：一个真实错误率 0.2 的分类器，在 l 个测试样本上的错误率，以 1 − δ 的概率落在 0.2 ± ε 之内
+eps = eps_hoeff(l, delta)
+print(f"{eps:.3f}", ceil(log(2 / delta) / (2 * 0.05 ** 2)))   # = ${F(ltHoeff(l,dl))} ${Math.ceil(Math.log(2/dl)/(2*.05*.05))}：带宽 ε、要让 ε = 0.05 需要的样本数
+emp = rng.binomial(l, 0.2, 200) / l   # 重复测试 200 次
+print(np.sum(np.abs(emp - 0.2) >= eps))   # 接近 页面上的 ${pg[0]}：落在带外的次数（应不超过约 ${F(200*dl,0)} 次）`],
+[1,`# 第 2 步：N 个“瞎猜”的模型（真实错误率都是 0.5），挑训练错误最低的那个，会被运气骗；带宽要按 N 放大
+train_err = rng.binomial(l, 0.5, N) / l
+print(f"{eps_hoeff(l, delta):.3f} {eps_hoeff(l, delta, N):.3f}")   # = ${F(ltHoeff(l,dl))} ${F(ltHoeff(l,dl,N))}：ε₁ 和 ε_N
+print(f"{train_err.min():.3f} {0.5 - train_err.min():.3f}")   # 接近 页面上的 ${f(1)} ${f(2)}：最好的训练错误率、真实错误率比它高出多少`],
+[2,`# 第 3 步：打散：直线能把这些点的 2ⁿ 种标签分法全部实现吗？平面上的直线最多打散 3 个点（VC 维 3）
+pts = np.array(${JSON.stringify(D.pts).replace(/,/g,', ')})   # 页面上这组点的坐标
+ang = list(np.pi * np.arange(720) / 360)   # 候选方向：均匀的 720 个，加上每对点连线的法向（稍微偏一点）
+for i in range(n_pts):
+    for j in range(i + 1, n_pts):
+        a = np.arctan2(*(pts[j] - pts[i])[::-1]) + np.pi / 2
+        ang += [a - 1e-6, a + np.pi - 1e-6, a + 1e-6, a + np.pi + 1e-6]
+W = np.column_stack([np.cos(ang), np.sin(ang)])
+def separable(lab):   # 存在方向 w，让正类的投影全部大于负类的投影
+    if lab.all() or not lab.any():
+        return True
+    proj = pts @ W.T
+    return np.max(proj[lab].min(axis=0) - proj[~lab].max(axis=0)) > 1e-9
+count = sum(separable(np.array([(m >> i) & 1 == 1 for i in range(n_pts)])) for m in range(2 ** n_pts))
+print(count, 2 ** n_pts, count == 2 ** n_pts)   # = ${D.count} ${1<<n} ${D.count===(1<<n)?'True':'False'}：能实现的分法、全部分法、是否被打散`],
+[3,`# 第 4 步：生长函数：VC 维为 h 的线性分类器，在 l 个点上能实现的分法数只按多项式增长（公式推演 3、4）
+cover = min(2 ** 40, 2 * sum(comb(39, i) for i in range(h)))   # 40 个一般位置的点能被分开的方式数
+print(cover, 2 ** 40, f"{log(cover):.1f} {h * (log(40 / h) + 1) if 40 > h else 40 * log(2):.1f}")   # = ${Math.round(cov)} ${2**40} ${F(Math.log(cov),1)} ${F(ltLogBound(40,h),1)}：实际分法数、2⁴⁰，ln m 的实际值和资料给的界
+g = lambda n_: 8 / 0.1 ** 2 * log(4 * ((2 * n_) ** h + 1) / 0.1)   # VC 界要求 N ≥ g(N)，用不动点迭代求最小的 N
+n_req = 1000.0
+for _ in range(200):
+    m_ = g(n_req)
+    if abs(m_ - n_req) < 1e-9:
+        break
+    n_req = m_
+print(f"{n_req:.0f}")   # = ${F(ltPacN(h,.1,.1),0)}：ε = δ = 0.1 时 VC 界要求的样本数`],
+[4,`# 第 5 步：结构风险最小化：Sₖ = 最多改变 k 次标签的分类器（VC 维 k + 1），选“训练误差 + 置信项”最小的 k（公式推演 5）
+target = lambda x: np.where(np.sin(4 * np.pi * x + 0.5) > 0, 1, -1)
+def line_data(n_):   # x 均匀分布，标签按 target，10% 被翻转
+    x = np.sort(rng.random(n_))
+    return x, target(x) * np.where(rng.random(n_) < 0.1, -1, 1)
+x, t = line_data(l)
+xt, tt = line_data(4000)
+def erm(k):   # 动态规划：在最多改变 k 次的标签序列里，找训练错误最少的
+    INF = 10 ** 9
+    dp = np.full((k + 1, 2), INF)   # dp[j, s]：用了 j 次改变、当前标签为 s（0 表示 −1）时的最少错误数
+    back = []
+    for i, ti in enumerate(t):
+        cost = np.array([ti != -1, ti != 1], dtype=int)
+        if i == 0:
+            nd = np.full((k + 1, 2), INF)
+            nd[0] = cost
+            bk = np.zeros((k + 1, 2, 2), dtype=int)
+        else:
+            sw = np.vstack([np.full((1, 2), INF), dp[:-1, ::-1]])   # 在这一点改变标签
+            stay = dp <= sw
+            nd = np.where(stay, dp, sw) + cost
+            jj, ss = np.meshgrid(np.arange(k + 1), [0, 1], indexing="ij")
+            bk = np.stack([np.where(stay, jj, jj - 1), np.where(stay, ss, 1 - ss)], axis=-1)
+        dp = nd
+        back.append(bk)
+    j, s = np.unravel_index(np.argmin(dp), dp.shape)
+    lab = np.zeros(len(t), dtype=int)
+    for i in range(len(t) - 1, -1, -1):
+        lab[i] = 1 if s else -1
+        j, s = back[i][j, s]
+    cuts = (x[:-1] + x[1:])[lab[1:] != lab[:-1]] / 2
+    predict = lambda q: lab[0] * (-1) ** np.searchsorted(cuts, q, side="left")
+    return np.min(dp) / len(t), np.mean(predict(xt) != tt)
+def vapnik(remp, hh):   # 以 1 − δ 的概率成立的风险上界
+    E = 4 * (hh * (log(2 * l / hh) + 1) - log(delta / 4)) / l
+    return remp + E / 2 * (1 + sqrt(1 + 4 * remp / E))
+res = [erm(k) for k in range(17)]
+bounds = [vapnik(r, k + 1) for k, (r, _) in enumerate(res)]
+k_srm, k_test = int(np.argmin(bounds)), int(np.argmin([te for _, te in res]))
+print(k_srm, f"{bounds[k_srm]:.3f}", k_test, f"{res[k_test][1]:.3f} {res[16][0]:.3f} {res[16][1]:.3f}")   # 接近 页面上的 ${pg[3]} ${f(4)} ${pg[5]} ${f(6)} ${f(7)} ${f(8)}：SRM 选的 k 和它的保证风险、测试集选的 k 和测试错误率、k = 16 时的训练和测试错误率；数据是新抽的，数值会有出入`]]};
+CODE_NEAR.lt=p=>{const l=Math.round(p.l),N=Math.max(1,Math.round(10**p.logN)),e=ltHoeff(l,p.delta),a=simBounds(s=>[ltRuns(s,200,l).filter(r=>Math.abs(r[l-1]-LT_P)>=e).length],80),
+ b=simBounds(s=>{const mn=Math.min(...ltGuessers(s,N,l));return[mn,.5-mn]},Math.max(12,Math.min(80,Math.round(4e6/(N*l))))),c=simBounds(s=>{const S=ltSrm(s,l,p.delta),bk=S.reduce((x,y)=>y.bound<x.bound?y:x),tk=S.reduce((x,y)=>y.test<x.test?y:x);return[bk.k,bk.bound,tk.k,tk.test,S[16].train,S[16].test]},40);
+ return[[a[0]],[b[0],b[1]],c]};
 
 function codeText(m=state.module,p=state.params[m]){return CODES[m]?CODES[m](p).map(c=>c[1]).join('\n\n'):''}
 function renderCode(){const f=CODES[state.module];if(!f)return;const hl=t=>esc(t).replace(/(^|[ \t])(# [^\n]*)/gm,'$1<span class="code-comment">$2</span>');
