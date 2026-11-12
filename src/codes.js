@@ -2,7 +2,7 @@
 // CODES[module](params) returns sections [step, text]; step -1 belongs to every step, otherwise the section is highlighted on that step.
 // Every print line ends with a comment. "# = ..." states the exact output (format numbers with pyFix, which rounds like NumPy).
 // "# 接近 ..." marks output that depends on random numbers; CODE_NEAR[module](params) gives, for each such print in order,
-// bounds [lo, hi] for its numbers (the last bound repeats for the remaining numbers); a list that starts with '发散' also accepts the output 发散.
+// bounds [lo, hi] for its numbers (the last bound repeats for the remaining numbers); a list that starts with a word (such as '发散') also accepts exactly that word as the output.
 // tests/browser.cjs runs every program with Python + NumPy and checks both kinds of comment.
 const pyNum=v=>{const t=String(+(+v).toFixed(6));return /[.e]/.test(t)?t:t+'.0'};
 // Like fmt, but an exact tie rounds to even, as NumPy and Python print it (0.5625 -> 0.562).
@@ -1451,3 +1451,128 @@ v = vecs[:, i] * np.sign(vecs[np.argmax(np.abs(vecs[:, i])), i])
 a_i = v / np.sqrt(vals[i])   # 归一化：λᵢ N aᵢᵀaᵢ = 1
 y = (K - K.mean(axis=1, keepdims=True) - rm[None, :] + rm.mean()) @ a_i   # 每个点的投影
 print(f"{lam[i]:.4f} {lam[i] / np.maximum(lam, 0).sum():.3f}", [f"{y[g * 30:(g + 1) * 30].mean():.2f}" for g in range(3)])   # = ${F(KF.lam[kc],4)} ${F(KF.lam[kc]/tot)} [${ym.map(v=>"'"+F(v,2)+"'").join(', ')}]：λ、占比、三个簇（左下、上、右）的平均投影`]]};
+const hmmCodeSim=(p,s)=>{const P=hmmModel(p.a,p.sd),D=hmmData(s,p.a,p.sd,800),Fb=hmmFB(D.x,P),nv=hmmNaive(D.x,P),z0=nv.findIndex(v=>v===0);return[z0>=0?z0+1:NaN,Fb.lnp/Math.LN10,Math.min(...Fb.c),Math.max(...Fb.c)]};
+CODES.hmm=p=>{const a=p.a,sd=p.sd,P=hmmModel(a,sd),D2=hmmData(state.seed,a,sd,200),x2=D2.x.map(r4),x=x2.slice(0,HMM_T),z=D2.z.slice(0,HMM_T),n=Math.round(p.n)-1,Fb=hmmFB(x,P),V=hmmViterbi(x,P),gp=Fb.g.map(g=>g.indexOf(Math.max(...g))),err=q=>q.reduce((s,k,i)=>s+(k!==z[i]),0),lg=hmmLogJoint(x,gp,P),
+ it=Math.round(p.it),H=hmmEM(x2,hmmInit(x2),it),Pk=H[it].P,tl=hmmFB(x2,P).lnp,pg=hmmCodeSim(p,state.seed),lgs=v=>Number.isFinite(v)?F(v):'-inf';return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+rng = np.random.default_rng(0)
+
+# 本页参数（随滑块变化）
+a = ${pyNum(a)}   # 状态 1、3 的停留概率
+n = ${n+1}   # 查看的时刻（第 2 步，从 1 数起）
+it = ${it}   # EM 迭代次数（第 5 步）
+sd = ${pyNum(sd)}   # 发射噪声的标准差
+
+# 三个状态，读数 x ~ N(μ_z, sd²)；状态 1、3 不能直接互跳
+mu = np.array([0.0, 1.5, 3.0])
+A = np.array([[a, 1 - a, 0], [(1 - a) / 2, a, (1 - a) / 2], [0, 1 - a, a]])   # A[j, k] = p(zₙ = k | zₙ₋₁ = j)
+pi = np.full(3, 1 / 3)
+# 页面上的 200 步（读数保留 4 位小数；前 60 步就是图里那段）和真实状态（0、1、2 表示状态 1、2、3）
+x_all = np.array(${L(x2)})
+z_all = np.array(${'['+D2.z.join(', ')+']'})
+x, z = x_all[:60], z_all[:60]
+emis = lambda x, mu, sd: np.exp(-(np.asarray(x)[:, None] - mu) ** 2 / (2 * sd ** 2)) / (np.sqrt(2 * np.pi) * sd)   # p(xₙ | zₙ = k)
+
+def forward_backward(x, pi, A, mu, sd):   # 带缩放的前向-后向：α̂ 每步归一化，cₙ = p(xₙ | x₁…xₙ₋₁)（公式推演 1–3）
+    E = emis(x, mu, sd)
+    ah, c = np.zeros_like(E), np.zeros(len(x))
+    for t in range(len(x)):
+        v = E[t] * (ah[t - 1] @ A if t else pi)
+        c[t] = v.sum()
+        ah[t] = v / c[t]
+    bh = np.ones_like(E)
+    for t in range(len(x) - 2, -1, -1):
+        bh[t] = A @ (E[t + 1] * bh[t + 1]) / c[t + 1]
+    xi = ah[:-1, :, None] * A[None] * (E[1:] * bh[1:])[:, None, :] / c[1:, None, None]   # ξ(zₙ₋₁, zₙ)
+    return ah, ah * bh, xi, np.log(c).sum(), c`],
+[0,`# 第 1 步：马尔可夫链：每一步以概率 a 留在原状态，平均停留 1/(1 − a) 步；我们只看到读数，看不到状态
+print(f"{a:.2f} {1 / (1 - a):.1f}", np.sum(z[1:] != z[:-1]), np.bincount(z, minlength=3))   # = ${F(a,2)} ${F(1/(1-a),1)} ${z.filter((k,i)=>i&&k!==z[i-1]).length} [${[0,1,2].map(k=>z.filter(q=>q===k).length).join(' ')}]：停留概率、平均停留步数、60 步中状态改变的次数、三个状态出现的次数`],
+[1,`# 第 2 步：滤波 α̂(zₙ) 只用到第 n 步为止的读数；平滑 γ(zₙ) 用上全部读数
+ah, gamma, xi, ln_p, c = forward_backward(x, pi, A, mu, np.full(3, sd))
+print(f"{x[n - 1]:.2f}", z[n - 1] + 1, ah[n - 1], gamma[n - 1], f"{ln_p:.3f}")   # = ${F(x[n],2)} ${z[n]+1} ${A(Fb.ah[n])} ${A(Fb.g[n])} ${F(Fb.lnp)}：时刻 n 的读数、真实状态、滤波、平滑、ln p(X) = Σ ln cₙ`],
+[2,`# 第 3 步：不缩放的前向递推，α 是很多个小于 1 的数连乘，序列一长就下溢成 0；缩放后改为累加 ln cₙ
+zz = [rng.choice(3, p=pi)]   # 按模型新抽一条 800 步的序列
+for _ in range(799):
+    zz.append(rng.choice(3, p=A[zz[-1]]))
+xl = mu[zz] + sd * rng.standard_normal(800)
+alpha, under = pi * emis(xl[:1], mu, sd)[0], None
+for t in range(1, 800):
+    alpha = (alpha @ A) * emis(xl[t:t + 1], mu, sd)[0]   # 不缩放
+    if under is None and alpha.sum() == 0:
+        under = t + 1
+print(under if under else "未下溢")   # 接近 页面上的 ${Number.isFinite(pg[0])?pg[0]:'未下溢'}：第几步变成 0
+_, _, _, ln_pl, cl = forward_backward(xl, pi, A, mu, np.full(3, sd))
+print(f"{ln_pl / np.log(10):.1f} {cl.min():.3f} {cl.max():.3f}")   # 接近 页面上的 ${F(pg[1],1)} ${F(pg[2])} ${F(pg[3])}：缩放后求得的 log₁₀ p(X)、cₙ 的最小值和最大值；序列是新抽的，数值会有出入`],
+[3,`# 第 4 步：维特比算法：在对数域里取最大并记下来路，得到联合概率最大的整条状态序列（公式推演 4）
+with np.errstate(divide="ignore"):
+    lA, lE = np.log(A), np.log(emis(x, mu, sd))
+w, back = np.log(pi) + lE[0], []
+for t in range(1, 60):
+    cand = w[:, None] + lA   # cand[j, k]：从 j 走到 k
+    back.append(cand.argmax(axis=0))
+    w = cand.max(axis=0) + lE[t]
+path = [int(w.argmax())]
+for bp in reversed(back):
+    path.insert(0, int(bp[path[0]]))
+path, each = np.array(path), gamma.argmax(axis=1)   # each：每个时刻各自取 γ 最大的状态
+def log_joint(zs):
+    with np.errstate(divide="ignore"):
+        return np.log(pi[zs[0]]) + np.sum(lA[zs[:-1], zs[1:]]) + np.sum(lE[np.arange(60), zs])
+print(np.sum(path != z), np.sum(each != z), f"{w.max():.3f} {log_joint(each):.3f}", np.sum(path != each))   # = ${err(V.path)} ${err(gp)} ${F(V.lmax)} ${lgs(lg)} ${gp.filter((k,i)=>k!==V.path[i]).length}：与真实状态不同的个数（维特比 / 逐个取最大）、ln p(X, Z)（维特比 / 逐个取最大）、两条路径不同的时刻数`],
+[4,`# 第 5 步：鲍姆-韦尔奇（EM）：用 γ、ξ 重新估计初始分布、转移矩阵、均值和标准差，对数似然逐步上升（公式推演 5）
+lo, hi = x_all.min(), x_all.max()
+P = (np.full(3, 1 / 3), np.array([[0.5, 0.25, 0.25], [0.25, 0.5, 0.25], [0.25, 0.25, 0.5]]), lo + (hi - lo) * np.array([0.2, 0.5, 0.8]), np.full(3, (hi - lo) / 4))   # 起点
+for _ in range(it):
+    _, g, xi, _, _ = forward_backward(x_all, *P)
+    Nk = g.sum(axis=0)
+    m = g.T @ x_all / Nk
+    s = np.sqrt(np.maximum(1e-4, (g * (x_all[:, None] - m) ** 2).sum(axis=0) / Nk))
+    T_ = xi.sum(axis=0)
+    P = (g[0], T_ / T_.sum(axis=1, keepdims=True), m, s)
+print(f"{forward_backward(x_all, *P)[3]:.2f} {forward_backward(x_all, pi, A, mu, np.full(3, sd))[3]:.2f}", P[2], np.diag(P[1]))   # = ${F(H[it].lnp,2)} ${F(tl,2)} ${A(Pk.mu)} ${A(Pk.A.map((q,k)=>q[k]))}：第 it 次的 ln p(X)、用真实参数的 ln p(X)、估计的均值（真实 0, 1.5, 3）、估计的停留概率`]]};
+CODE_NEAR.hmm=p=>{const runs=Array.from({length:200},(_,i)=>hmmCodeSim(p,5000+i)),u=runs.filter(r=>Number.isFinite(r[0])),bd=j=>{const xs=runs.map(r=>r[j]).filter(Number.isFinite),m=xs.reduce((a,b)=>a+b,0)/xs.length,sd=Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));return[Math.min(Math.min(...xs),m-6*sd)-1e-3,Math.max(Math.max(...xs),m+6*sd)+1e-3]};
+ const first=!u.length?['未下溢']:u.length<runs.length?['未下溢',bd(0)]:[bd(0)];return[first,[bd(1),bd(2),bd(3)]]};
+CODES.kalman=p=>{const d=kfData(p,state.seed),z=d.z.map(r4),x=d.x.map(r4),g=p.q*p.q,s=p.r*p.r,gF=g*10**p.logqf,v0=p.s0*p.s0,rows=kfFilter(x,gF,s,v0),k=Math.round(p.k),row=rows[k-1],st=kfSteady(gF,s),rms=a=>Math.sqrt(a.reduce((q,v)=>q+v*v,0)/a.length),raw=rms(x.map((v,i)=>v-z[i])),filt=rms(rows.map((q,i)=>q.mu-z[i]));return[
+[-1,`import numpy as np
+np.set_printoptions(precision=3, floatmode='fixed', suppress=True)   # 打印数组时保留 3 位小数
+
+# 本页参数（随滑块变化）
+k = ${k}   # 查看的时刻（从 1 数起）
+Gamma = ${pyNum(p.q)} ** 2   # 每步位置变化的方差 Γ / mm²
+Sigma = ${pyNum(p.r)} ** 2   # 读数噪声的方差 Σ / mm²
+Gamma_f = Gamma * 10 ** ${pyNum(p.logqf)}   # 滤波器假设的 Γ（第 5 步可以故意设错）
+V0 = ${pyNum(p.s0)} ** 2   # 初始方差
+
+# 页面上的 40 步（保留 4 位小数）：真实位置 zₙ = zₙ₋₁ + 变化，读数 xₙ = zₙ + 噪声
+z = np.array(${L(z)})
+x = np.array(${L(x)})
+
+def kalman(x, Gamma_f, Sigma, V0):   # 一维卡尔曼滤波（A = C = 1）；返回每一步的 (预测均值, 预测方差 P, 增益 K, 估计均值, 估计方差 V)
+    rows, mu, V = [], 0.0, V0
+    for n, xn in enumerate(x):
+        P = V0 if n == 0 else V + Gamma_f   # 预测：位置又走了一步，方差加上 Γ（公式推演 1）
+        K = P / (P + Sigma)   # 卡尔曼增益（公式推演 2、3）
+        mu_pred = mu
+        mu = mu_pred + K * (xn - mu_pred)   # 更新：按增益把预测往读数拉
+        V = (1 - K) * P
+        rows.append((mu_pred, P, K, mu, V))
+    return np.array(rows)
+R = kalman(x, Gamma_f, Sigma, V0)
+rms = lambda e: np.sqrt(np.mean(e ** 2))`],
+[0,`# 第 1 步：位置看不到，只能看到带噪声的读数
+print(f"{Gamma:.2f} {Sigma:.2f} {z[k - 1]:.2f} {x[k - 1]:.2f} {rms(x - z):.2f} {x.mean():.2f}")   # = ${F(g,2)} ${F(s,2)} ${F(z[k-1],2)} ${F(x[k-1],2)} ${F(raw,2)} ${F(x.reduce((a,b)=>a+b,0)/x.length,2)}：Γ、Σ，第 k 步的真实位置和读数，读数的均方根误差，全部读数的平均`],
+[1,`# 第 2 步：预测：用上一步的估计 (μ, V)，方差变成 P = V + Γ
+prev_mu, prev_V = (0.0, V0) if k == 1 else (R[k - 2, 3], R[k - 2, 4])
+print(f"{prev_mu:.2f} {prev_V:.2f} {R[k - 1, 1]:.2f} {np.sqrt(prev_V):.2f} {np.sqrt(R[k - 1, 1]):.2f}")   # = ${F(row.prevMu,2)} ${F(row.prevV,2)} ${F(row.P,2)} ${F(Math.sqrt(row.prevV),2)} ${F(Math.sqrt(row.P),2)}：上一步的估计 μ、V，预测方差 P，标准差（估计 → 预测）`],
+[2,`# 第 3 步：更新：K = P / (P + Σ)，估计 = 预测 + K·(读数 − 预测)
+mu_pred, P, K, mu, V = R[k - 1]
+print(f"{K:.3f} {mu_pred:.2f} {x[k - 1]:.2f} {mu:.2f} {V:.2f} {z[k - 1]:.2f}")   # = ${F(row.K)} ${F(row.muP,2)} ${F(x[k-1],2)} ${F(row.mu,2)} ${F(row.V,2)} ${F(z[k-1],2)}：增益，预测 → 读数 → 估计，估计方差，真实位置`],
+[3,`# 第 4 步：增益很快稳定到 K∞：稳态的 P 满足 P² − ΓP − ΓΣ = 0（公式推演 4）
+P_inf = (Gamma_f + np.sqrt(Gamma_f ** 2 + 4 * Gamma_f * Sigma)) / 2
+K_inf = P_inf / (P_inf + Sigma)
+V_inf = (1 - K_inf) * P_inf
+print(f"{R[k - 1, 2]:.3f} {K_inf:.3f} {rms(R[:, 3] - z):.2f} {rms(x - z):.2f} {np.sqrt(V_inf):.2f}")   # = ${F(row.K)} ${F(st.K)} ${F(filt,2)} ${F(raw,2)} ${F(Math.sqrt(st.V),2)}：第 k 步的增益、稳态增益，均方根误差（滤波 / 直接用读数），稳态标准差 √V∞`],
+[4,`# 第 5 步：滤波器假设的 Γ 设错时，增益不对，实际误差会比它自己报告的 √V∞ 大（公式推演 5）
+E = ((1 - K_inf) ** 2 * Gamma + K_inf ** 2 * Sigma) / (1 - (1 - K_inf) ** 2)   # 固定增益 K∞ 在真实系统上的长期误差方差
+print(f"{10 ** ${pyNum(p.logqf)}:.2f} {K_inf:.3f} {np.sqrt(E):.2f} {np.sqrt(V_inf):.2f} {rms(R[:, 3] - z):.2f} {rms(x - z):.2f}")   # = ${F(10**p.logqf,2)} ${F(st.K)} ${F(Math.sqrt(kfErrVar(st.K,g,s)),2)} ${F(Math.sqrt(st.V),2)} ${F(filt,2)} ${F(raw,2)}：假设的 Γ 是真实值的几倍、K∞，理论误差 / 自报标准差，这条序列的均方根误差（滤波 / 直接用读数）`]]};
